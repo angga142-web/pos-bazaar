@@ -1,8 +1,9 @@
 import * as C from './core.js';
 import * as DB from './db.js';
 import { exportExcel, exportCSV, exportJSON } from './export.js';
+import * as PR from './printer.js';
 
-const { fmtRp, fmtNum } = C;
+const { fmtRp, fmtNum, fmtShort } = C;
 const fmtPrice = (v) => Math.abs(v) < 1000 && Math.round(v) !== v ? 'Rp' + fmtNum(v, 2) : fmtRp(v);
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -12,8 +13,12 @@ let stock = {};
 
 // ---------- util UI ----------
 let toastT;
-function toast(msg, ms = 2500) {
+function toast(msg, ms = 2500, action = null) {
   const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  if (action) {
+    const b = document.createElement('button'); b.className = 'btn-sm'; b.textContent = action.label;
+    b.onclick = () => { t.hidden = true; action.fn(); }; t.append(' ', b);
+  }
   clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, ms);
 }
 function modal(html, full = false) {
@@ -50,11 +55,13 @@ function renderKasir() {
   const total = S.menu.reduce((a, m) => a + (cart[m.id] || 0) * m.harga, 0);
   const lines = S.menu.filter(m => cart[m.id]).map(m =>
     `<div class="kv"><span>${cart[m.id]} × ${esc(m.nama)}</span><span class="num">${fmtRp(cart[m.id] * m.harga)}</span></div>`).join('');
+  const ts = targetToday(), showT = !!ts;
+  const kurang = Object.fromEntries((ts?.menus || []).map(x => [x.id, x.kurang]));
   const menus = S.menu.map(m => {
     const p = C.portionsLeft(S, m, stock, cart);
     const lim = bahanById(p.limiter);
     return `<div class="card menu">
-      <div class="nm">${esc(m.nama)}</div>
+      <div class="nm">${esc(m.nama)}${showT && kurang[m.id] > 0 ? ` <span class="badge">kurang ${kurang[m.id]}</span>` : ''}</div>
       <div class="qty"><button data-act="minus" data-id="${m.id}" ${cart[m.id] ? '' : 'disabled'}>−</button>
         <output>${cart[m.id] || 0}</output><button class="plus" data-act="plus" data-id="${m.id}">+</button></div>
       <div class="pr">${fmtRp(m.harga)}</div>
@@ -68,10 +75,11 @@ function renderKasir() {
         <span class="tag ${t.status === 'void' ? 'void' : t.metode}">${t.status === 'void' ? 'VOID' : t.metode.toUpperCase()}</span>
         <span class="muted">${t.id}</span></span>
       <span class="right"><b class="num">${fmtRp(t.total)}</b><br>
+        <button class="btn-sm" data-act="reprint" data-id="${t.id}" title="Print ulang">🖨</button>
         ${t.status === 'ok' ? `<button class="btn-sm" data-act="void" data-id="${t.id}">Void</button>` : ''}</span>
     </div>`).join('');
   const okToday = today.filter(t => t.status === 'ok');
-  $('#v-kasir').innerHTML = `${menus}
+  $('#v-kasir').innerHTML = `${targetBanner(ts)}${menus}
     <div class="card">${lines || '<p class="muted">Keranjang kosong — tekan + pada menu.</p>'}
       <div class="total num">${fmtRp(total)}</div>
       <div class="paybtns" style="margin-top:10px">
@@ -82,6 +90,34 @@ function renderKasir() {
     </div>
     <h2>Riwayat hari ini <span class="muted">(${okToday.length} trx · ${fmtRp(okToday.reduce((a, t) => a + t.total, 0))})</span></h2>
     <div class="card" style="padding:0 12px">${hist || '<p class="muted">Belum ada transaksi.</p>'}</div>`;
+}
+
+/** status target hari ini (null kalau banner dimatikan / di luar hari acara) */
+function targetToday() {
+  const S = st.S, d = C.dayIndex(todayKey(), S.tanggalMulai);
+  if (!S.tampilTarget || d < 1 || d > S.jumlahHari) return null;
+  return C.targetStatus(S, st.txs, st.purchases, stock);
+}
+function targetBanner(ts) {
+  if (!ts) return '';
+  let h = '';
+  const a = ts.active;
+  if (a) {
+    const pct = Math.min(100, ts.omzet / a.target * 100);
+    h += `<div class="tbar ${a.jenis}"><div><b>${a.jenis === 'impas' ? 'Menuju impas' : 'Target utama'}:</b>
+      ${fmtShort(ts.omzet)} / ${fmtShort(a.target, false)} — kurang ${fmtShort(a.kurang)} (±${a.porsiTop} porsi ${esc(a.topNama.toLowerCase())})</div>
+      <div class="prog"><i style="width:${pct}%"></i></div>
+      ${ts.pace ? `<div class="pace ${ts.pace.delta >= 0 ? 'up' : 'down'}">${ts.pace.delta >= 0 ? `▲ Di atas pace +${fmtShort(ts.pace.delta)}`
+        : `▼ Ketinggalan ${fmtShort(-ts.pace.delta)} — perlu ±${ts.pace.perJam} porsi/jam sampai tutup`}</div>` : ''}</div>`;
+    const kurangStok = ts.menus.filter(m => m.stokKurang);
+    if (kurangStok.length) h += `<div class="warn">⚠ Stok tidak cukup kejar target: ${kurangStok.map(m => `${esc(m.nama)} kurang ${m.kurang}, stok cukup ${m.bisa}`).join('; ')}</div>`;
+  }
+  return h;
+}
+
+async function doPrint(tx) {
+  try { const via = await PR.printReceipt(st.S, tx); if (via === 'rawbt' && st.S.printer.jalur === 'ble') toast('BLE gagal — struk dikirim ke RawBT', 3000); }
+  catch (e) { console.warn(e); toast('Print gagal: ' + e.message, 7000, { label: 'Coba lagi', fn: () => doPrint(tx) }); }
 }
 
 async function addToCart(id, d) {
@@ -136,11 +172,15 @@ function payTunai() {
 }
 
 async function saveTx(metode, bayar) {
+  const before = targetToday();
   const tx = C.buildTx(st.S, stock, st.cart, metode, bayar);
   await DB.put('tx', tx);
   st.txs.push(tx); st.cart = {};
   closeModal(); refresh();
-  toast(`Tersimpan ${tx.id} · ${fmtRp(tx.total)}${metode === 'tunai' ? ` · kembali ${fmtRp(tx.kembali)}` : ''}`, 3500);
+  const after = targetToday();
+  if (before && after && !before.tembus && after.tembus) toast('🎉 Target tembus!', 3000);
+  else toast(`Tersimpan ${tx.id} · ${fmtRp(tx.total)}${metode === 'tunai' ? ` · kembali ${fmtRp(tx.kembali)}` : ''}`, 3500);
+  if (st.S.printer.autoPrint) doPrint(tx); // tidak ditunggu: print gagal tidak memblokir kasir
 }
 
 async function voidTx(id) {
@@ -218,15 +258,29 @@ function renderLaporan() {
   const mut = S.rekon[f];
   const rek = r.txQris.sort((a, b) => a.ts - b.ts).map(t => `<label class="chk"><input type="checkbox" data-cocok="${t.id}" ${t.cocok ? 'checked' : ''}>
       <span class="num" style="flex:1">${t.tanggal.slice(5)} ${C.timeStr(t.ts)} · <span class="muted">${t.id}</span></span><b class="num">${fmtRp(t.total)}</b></label>`).join('');
-  const nr = C.balance(S, st.txs, st.purchases), a = nr.awal, z = nr.akhir;
+  const nr = C.balance(S, st.txs, st.purchases), a = nr.awal, z = nr.akhir, bd = r.boothDetail;
+  const dasarLbl = { semua: 'omzet', qris: 'omzet QRIS', tunai: 'omzet tunai' };
+  const days = [...Array(S.jumlahHari)].map((_, i) => C.report(S, st.txs, String(i + 1)).boothDetail);
+  const setoran = days.map((d, i) => kv(`Hari ${i + 1}`, fmtRp(d.setoran), 'sub')).join('');
+  const jam = (t) => t ? C.timeStr(t) : '—';
+  const tgt = C.targetPerDay(S, st.txs, st.purchases).map(d => `<div class="tday"><b>Hari ${d.hari}</b>
+      ${kv('Omzet / target utama', `${fmtShort(d.omzet)} / ${fmtShort(d.utama, false)} (${d.utama ? Math.round(d.omzet / d.utama * 100) : 0}%)`)}
+      ${kv('Target impas', fmtShort(d.impas))}${kv('Jam impas tercapai', jam(d.jamImpas))}${kv('Jam target utama tercapai', jam(d.jamUtama))}
+      ${d.menus.map(m => kv(esc(m.nama), `${m.sold} / ${m.target} porsi ${m.sold >= m.target && m.target ? '✓' : ''}`, 'sub')).join('')}</div>`).join('');
   $('#v-laporan').innerHTML = `<div class="chips">${chips}</div>
     <div class="card" style="margin-top:10px"><div class="muted">Omzet</div><div class="big num">${fmtRp(r.omzet)}</div>
       <div class="muted">${r.nTx} transaksi${r.nVoid ? ` · ${r.nVoid} void` : ''}</div></div>
     <div class="card">${kv('Porsi terjual', Object.values(r.porsi).reduce((a, p) => a + p.qty, 0))}${porsi}
       ${kv('HPP', fmtRp(r.hpp))}${kv('Laba kotor', fmtRp(r.labaKotor), 'b')}${kv('Food cost', fmtNum(r.foodCost * 100, 1) + '%')}
       ${kv('Biaya operasional' + (f === 'all' ? '' : ` (1/${S.jumlahHari})`), fmtRp(r.ops))}${kv('Gas & listrik', fmtRp(r.gas), 'sub')}${kv('Tenaga', fmtRp(r.tenaga), 'sub')}
-      ${kv('Biaya booth', fmtRp(r.booth))}${kv('Laba bersih', `<span class="${r.labaBersih < 0 ? 'red' : 'green'}">${fmtRp(r.labaBersih)}</span>`, 'b')}</div>
+      ${kv('Biaya booth', fmtRp(r.booth))}${kv('Sewa flat' + (S.booth.model === 'perHari' ? ' (per hari)' : ''), fmtRp(bd.flat), 'sub')}
+      ${kv(`Bagi hasil (${fmtNum(bd.pct * 100, 1)}% dari ${dasarLbl[S.booth.dasar]})`, fmtRp(bd.bagiHasil), 'sub')}${kv('Biaya lain penyelenggara', fmtRp(bd.lain), 'sub')}
+      ${kv('Laba bersih', `<span class="${r.labaBersih < 0 ? 'red' : 'green'}">${fmtRp(r.labaBersih)}</span>`, 'b')}</div>
     <div class="card">${kv(`QRIS (${r.nQris})`, fmtRp(r.qris))}${kv(`Tunai (${r.nTunai})`, fmtRp(r.tunai))}</div>
+    <h2>Estimasi setoran ke penyelenggara</h2>
+    <div class="card">${setoran}${kv('Total', fmtRp(days.reduce((x, d) => x + d.setoran, 0)), 'b')}
+      <p class="muted">${S.booth.dibayarDiMuka ? 'Sewa flat & biaya lain sudah dibayar di muka — setoran = bagi hasil.' : 'Termasuk sewa flat & biaya lain (belum dibayar).'}</p></div>
+    <h2>Target vs realisasi</h2><div class="card">${tgt}</div>
     <h2>Rekonsiliasi QRIS</h2>
     <div class="card">${rek || '<p class="muted">Tidak ada transaksi QRIS.</p>'}
       ${kv('Cocok dengan mutasi', `${cocok.length}/${r.txQris.length}`)}
@@ -235,12 +289,13 @@ function renderLaporan() {
       ${mut != null && mut !== '' ? kv('Selisih (bank − aplikasi)', `<span class="${mut - sumQ ? 'red' : 'green'}">${fmtRp(mut - sumQ)}</span>`, 'b') : ''}</div>
     <h2>Neraca sederhana <span class="muted">· posisi saat ini</span></h2>
     <div class="card"><h3>Awal</h3>${kv('Kas operasional', fmtRp(a.kasOps))}${kv('Persediaan kemasan', fmtRp(a.persKemasan))}
-      ${kv('Persediaan bahan', fmtRp(a.persBahan))}${kv('Modal', fmtRp(a.modal), 'b')}
+      ${kv('Persediaan bahan', fmtRp(a.persBahan))}${kv('Deposit booth', fmtRp(a.deposit))}${kv('Modal', fmtRp(a.modal), 'b')}
       <h3>Akhir — Aset</h3>${kv('Kas operasional', fmtRp(z.kasOps))}
       ${kv('− biaya operasional', fmtRp(z.ops), 'sub')}${kv('− belanja stok', fmtRp(z.belanja), 'sub')}${kv('− bumbu flat', fmtRp(z.bumbu), 'sub')}
+      ${z.boothPrepaid ? kv('− sewa & biaya lain (dibayar di muka)', fmtRp(z.boothPrepaid), 'sub') : ''}${z.depositKembali ? kv('+ deposit kembali', fmtRp(z.depositKembali), 'sub') : ''}
       ${kv('Kas penjualan', fmtRp(z.kasPenjualan))}${kv('Nilai sisa persediaan', fmtRp(z.persediaan))}${kv('Deposit booth', fmtRp(z.deposit))}
       ${kv('Total aset', fmtRp(z.totalAset), 'b')}
-      <h3>Akhir — Kewajiban & Modal</h3>${kv('Bagi hasil terutang', fmtRp(z.bagiHasilTerutang))}${kv('Modal', fmtRp(z.modal))}
+      <h3>Akhir — Kewajiban & Modal</h3>${kv('Setoran penyelenggara terutang', fmtRp(z.bagiHasilTerutang))}${kv('Modal', fmtRp(z.modal))}
       ${kv('Laba bersih', fmtRp(z.laba))}${kv('Total', fmtRp(z.totalPasiva), 'b')}
       <p style="text-align:center"><span class="ok-badge ${nr.seimbang ? 'y' : 'n'}">${nr.seimbang ? '✓ Seimbang' : '✗ Tidak seimbang'}</span></p></div>
     <h2>Export</h2>
@@ -253,12 +308,17 @@ function inp(path, val, type = 'text', label = '', extra = '') {
   return `<label class="f">${label}<input data-k="${path}" data-t="${type === 'number' ? 'num' : 'text'}" ${type === 'number' ? 'inputmode="decimal"' : ''}
     type="${type === 'number' ? 'text' : type}" value="${esc(val)}" ${extra}></label>`;
 }
+const chk = (path, val, label) => `<label class="chk"><input type="checkbox" data-k="${path}" data-t="bool" ${val ? 'checked' : ''}><span>${label}</span></label>`;
+const sel = (path, val, opts, label, t = 'text') => `<label class="f">${label}<select data-k="${path}" data-t="${t}">${
+  Object.entries(opts).map(([k, v]) => `<option value="${k}" ${String(val) === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>`;
 function renderAtur() {
-  const S = st.S;
+  const S = st.S, B = S.booth, P = S.printer;
+  const r = C.report(S, st.txs, 'all');
   const bahanOpts = (sel) => S.bahan.map(b => `<option value="${b.id}" ${b.id === sel ? 'selected' : ''}>${esc(b.nama)} (${esc(b.satuan)})</option>`).join('');
   const menus = S.menu.map((m, i) => `<details class="card"><summary>${esc(m.nama)} · ${fmtRp(m.harga)} · HPP ${fmtRp(C.hppPorsi(m, stock))}</summary>
       ${inp(`menu.${i}.nama`, m.nama, 'text', 'Nama')}
-      <div class="grid2">${inp(`menu.${i}.harga`, m.harga, 'number', 'Harga jual')}${inp(`menu.${i}.target`, m.target, 'number', 'Target porsi')}</div>
+      <div class="grid2">${inp(`menu.${i}.harga`, m.harga, 'number', 'Harga jual')}${inp(`menu.${i}.target`, m.target, 'number', 'Target porsi (total)')}</div>
+      ${inp(`menu.${i}.targetHari`, m.targetHari, 'number', 'Target porsi per hari (banner)')}
       ${inp(`menu.${i}.bumbu`, m.bumbu, 'number', 'Bumbu flat per porsi (Rp)')}
       <h3>Resep per porsi</h3>
       ${m.resep.map((r, j) => `<div class="resep-row"><select data-k="menu.${i}.resep.${j}.bahanId" data-t="text">${bahanOpts(r.bahanId)}</select>
@@ -280,7 +340,40 @@ function renderAtur() {
     <h2>Menu & resep</h2>${menus}
     <h2>Bahan</h2>${bahan}<button data-act="addbahan" style="width:100%">+ Bahan baru</button>
     <h2>Biaya operasional</h2><div class="card"><div class="grid2">${inp('ops.gas', S.ops.gas, 'number', 'Gas & listrik (Rp)')}${inp('ops.tenaga', S.ops.tenaga, 'number', 'Tenaga (Rp)')}</div>
-      <p class="muted">Sewa booth menyusul di Fase 2.</p></div>
+      <h3>Sewa booth</h3>
+      ${sel('booth.model', B.model, { flat: 'Flat total', perHari: 'Flat per hari × jumlah hari', persen: 'Bagi hasil % omzet', flatPersen: 'Flat + % omzet' }, 'Model')}
+      <div class="grid2">${B.model !== 'persen' ? inp('booth.flat', B.flat, 'number', B.model === 'perHari' ? 'Sewa per hari (Rp)' : 'Sewa flat (Rp)') : ''}
+        ${['persen', 'flatPersen'].includes(B.model) ? inp('booth.persen', B.persen, 'number', 'Bagi hasil (%)') : ''}</div>
+      ${['persen', 'flatPersen'].includes(B.model) ? sel('booth.dasar', B.dasar, { semua: 'Semua metode', qris: 'Hanya QRIS', tunai: 'Hanya tunai' }, 'Dasar persen') : ''}
+      ${chk('booth.dibayarDiMuka', B.dibayarDiMuka, 'Sewa flat & biaya lain sudah dibayar di muka')}
+      ${inp('booth.deposit', B.deposit, 'number', 'Deposit booth (Rp) — bukan biaya')}
+      ${chk('booth.depositKembali', B.depositKembali, 'Deposit sudah dikembalikan')}
+      <h3>Biaya lain penyelenggara</h3>
+      ${(B.lain || []).map((x, j) => `<div class="resep-row"><input data-k="booth.lain.${j}.nama" data-t="text" value="${esc(x.nama)}" placeholder="Nama">
+        <input data-k="booth.lain.${j}.rp" data-t="num" inputmode="numeric" value="${x.rp}" placeholder="Rp"><button class="btn-sm" data-act="dellain" data-j="${j}">✕</button></div>`).join('')}
+      <button class="btn-sm" data-act="addlain">+ Biaya lain</button>
+      <p class="muted">Biaya booth saat ini: <b>${fmtRp(r.booth)}</b> (flat ${fmtRp(r.boothDetail.flat)} + bagi hasil ${fmtRp(r.boothDetail.bagiHasil)} + lain ${fmtRp(r.boothDetail.lain)})</p></div>
+    <h2>Target sales</h2><div class="card">
+      <div class="grid2">${inp('jamBuka', S.jamBuka, 'time', 'Jam buka')}${inp('jamTutup', S.jamTutup, 'time', 'Jam tutup')}</div>
+      ${inp('targetHarian', S.targetHarian, 'number', 'Target utama per hari (Rp)')}
+      ${inp('impasOverride', S.impasOverride || '', 'number', `Target impas per hari (kosong = otomatis ${fmtRp(C.impasAuto(S, st.purchases))})`)}
+      ${chk('tampilTarget', S.tampilTarget, 'Tampilkan banner target di Kasir')}
+      <p class="muted">Target porsi per hari diatur di tiap menu. Impas = (modal belanja + gas + tenaga + sewa flat + biaya lain) ÷ jumlah hari ÷ (1 − % bagi hasil).</p></div>
+    <h2>Printer struk</h2><div class="card">
+      ${sel('printer.jalur', P.jalur, { ble: 'Bluetooth BLE (Web Bluetooth)', rawbt: 'RawBT (Bluetooth Classic)' }, 'Jalur')}
+      ${chk('printer.autoFallback', P.autoFallback, 'Auto-fallback ke RawBT kalau BLE gagal')}
+      ${sel('printer.lebar', P.lebar, { 32: '58 mm (32 karakter)', 48: '80 mm (48 karakter)' }, 'Lebar kertas', 'num')}
+      ${chk('printer.autoPrint', P.autoPrint, 'Auto print struk setelah transaksi')}
+      ${chk('printer.tiketDapur', P.tiketDapur, 'Cetak tiket dapur (tanpa harga)')}
+      <div class="grid2" style="margin-top:8px"><button data-act="blepick">🔗 Hubungkan BLE</button><button class="btn-p" data-act="testprint">Tes print</button></div>
+      <p class="muted">Printer BLE: <b>${esc(PR.bleName() || 'belum dipilih')}</b>${PR.bleSupported() ? '' : ' · browser ini tidak mendukung Web Bluetooth'}</p>
+      <button data-act="preview" style="width:100%">Pratinjau struk</button>
+      <h3>Logo struk (opsional, ≤384px)</h3>
+      ${P.logo ? `<img src="${P.logo}" style="max-width:192px;display:block;margin:0 auto 8px">` : ''}
+      <div class="grid2"><label class="btn" style="display:flex;align-items:center;justify-content:center">Upload logo<input type="file" accept="image/*" id="logoFile" hidden></label>
+        ${P.logo ? '<button data-act="dellogo">Hapus logo</button>' : ''}</div>
+      <p class="muted">RawBT: untuk printer Bluetooth Classic (non-BLE). Install <a href="${PR.RAWBT_PLAY}" target="_blank" rel="noopener">RawBT di Play Store</a>,
+        pair printer di Bluetooth Android, pilih printer di RawBT, lalu pilih jalur RawBT di sini.</p></div>
     <h2>QRIS statis</h2><div class="card">${S.qris ? `<img src="${S.qris}" style="max-width:220px;display:block;margin:0 auto 8px">` : '<p class="muted">Belum ada gambar.</p>'}
       <label class="btn" style="display:flex;align-items:center;justify-content:center">Upload gambar QRIS<input type="file" accept="image/*" id="qrisFile" hidden></label>
       ${S.qris ? '<button class="btn-sm" data-act="delqris" style="margin-top:8px">Hapus gambar</button>' : ''}</div>
@@ -307,10 +400,11 @@ function setPath(obj, path, val) {
 async function onSettingChange(el) {
   let v = el.value;
   if (el.dataset.t === 'num') v = parseNum(v);
+  if (el.dataset.t === 'bool') v = el.checked;
   if (el.dataset.k === 'jumlahHari') v = Math.max(1, Math.round(v));
   setPath(st.S, el.dataset.k, v);
   await saveS(); stock = C.computeStock(st.S, st.txs, st.purchases); renderTop();
-  if (el.tagName === 'SELECT' || el.dataset.k.startsWith('menu') || el.dataset.k.startsWith('bahan')) {
+  if (el.tagName === 'SELECT' || el.type === 'checkbox') {
     // perbarui ringkasan <summary> tanpa menutup <details>
     const open = [...document.querySelectorAll('#v-atur details')].map(d => d.open);
     renderAtur(); document.querySelectorAll('#v-atur details').forEach((d, i) => { d.open = open[i]; });
@@ -337,6 +431,17 @@ function fileToDataURL(file, maxSide = 1000) {
     img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('Gambar tidak bisa dibaca')); };
     img.src = url;
   });
+}
+
+function previewModal() {
+  const S = st.S, w = S.printer.lebar || 32;
+  const last = [...st.txs].sort((a, b) => b.ts - a.ts)[0];
+  const tx = last || C.buildTx(S, stock, { [S.menu[0].id]: 2, [S.menu.at(-1).id]: 1 }, 'tunai', 100000);
+  let txt = PR.previewText(PR.receiptLines(S, tx, w), w);
+  if (S.printer.tiketDapur) txt += '\n\n' + PR.previewText(PR.kitchenLines(tx, w), w);
+  const m = modal(`<h3>Pratinjau struk ${last ? '(transaksi terakhir)' : '(contoh)'}</h3><pre class="receipt">${esc(txt)}</pre>
+    <button data-x="ok" style="width:100%">Tutup</button>`);
+  m.querySelector('.sheet').onclick = (e) => { if (e.target.closest('[data-x]')) closeModal(); };
 }
 
 async function importJSON(file) {
@@ -381,6 +486,13 @@ document.addEventListener('click', async (e) => {
       case 'clear': st.cart = {}; return renderKasir();
       case 'pay': return b.dataset.m === 'qris' ? payQris() : payTunai();
       case 'void': return voidTx(id);
+      case 'reprint': return doPrint(st.txs.find(t => t.id === id));
+      case 'blepick': { const n = await PR.bleChoose(); toast('Terhubung: ' + n); return renderAtur(); }
+      case 'testprint': await PR.printTest(st.S); return toast('Tes print terkirim');
+      case 'preview': return previewModal();
+      case 'dellogo': st.S.printer.logo = ''; await saveS(); return renderAtur();
+      case 'addlain': return rerenderAturKeepOpen(() => { st.S.booth.lain.push({ nama: '', rp: 0 }); });
+      case 'dellain': return rerenderAturKeepOpen(() => { st.S.booth.lain.splice(+b.dataset.j, 1); });
       case 'addstock': return addStockModal(id);
       case 'xlsx': b.disabled = true; toast('Membuat Excel…'); await exportExcel(st.S, st.txs, st.purchases); b.disabled = false; return;
       case 'csv': return exportCSV(st.txs);
@@ -420,6 +532,10 @@ document.addEventListener('change', async (e) => {
     try { st.S.qris = await fileToDataURL(el.files[0]); await saveS(); renderAtur(); toast('Gambar QRIS tersimpan'); }
     catch (err) { toast(err.message); }
   }
+  if (el.id === 'logoFile' && el.files[0]) {
+    try { st.S.printer.logo = await fileToDataURL(el.files[0], 384); await saveS(); renderAtur(); toast('Logo tersimpan'); }
+    catch (err) { toast(err.message); }
+  }
   if (el.id === 'importFile' && el.files[0]) { await importJSON(el.files[0]); el.value = ''; }
 });
 
@@ -429,7 +545,8 @@ window.addEventListener('offline', renderTop);
 // ---------- start ----------
 async function load() {
   st.S = await DB.getKV('settings');
-  if (!st.S) { st.S = C.seedSettings(); await saveS(); }
+  if (!st.S) st.S = C.seedSettings();
+  C.withDefaults(st.S); await saveS();
   st.txs = await DB.all('tx'); st.purchases = await DB.all('purchases');
   const d = C.dayIndex(todayKey(), st.S.tanggalMulai);
   st.filter = d >= 1 && d <= st.S.jumlahHari ? String(d) : 'all';

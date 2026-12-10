@@ -40,8 +40,11 @@ Semua path relatif (`./…`) sehingga jalan di subfolder `https://<user>.github.
 3. **Menu & resep**: harga jual, target porsi, bumbu flat, resep per porsi (sesuaikan chef).
 4. **Bahan**: stok awal & harga per satuan sesuai belanja; kategori *bahan* / *kemasan*.
 5. **Biaya operasional**: gas & listrik, tenaga.
+   Di bagian yang sama: **sewa booth** (model, nominal/persen, dasar persen, dibayar di muka, deposit, biaya lain penyelenggara).
 6. **QRIS statis**: upload foto/screenshot QRIS.
-7. Lakukan 1–2 transaksi tes → Void → cek stok kembali. (Atau Reset setelah tes.)
+7. **Target sales**: jam buka–tutup, target utama per hari, target porsi per menu per hari (di tiap menu), impas (otomatis / override).
+8. **Printer struk**: pilih jalur, lebar kertas, **Hubungkan BLE** → **Tes print** (lihat bagian Printer di bawah).
+9. Lakukan 1–2 transaksi tes → Void → cek stok kembali. (Atau Reset setelah tes.)
 
 ## Cara pakai singkat
 
@@ -49,6 +52,54 @@ Semua path relatif (`./…`) sehingga jalan di subfolder `https://<user>.github.
   Tombol menu menampilkan *sisa porsi* yang masih bisa dibuat dari stok. Riwayat hari ini + **Void** di bawahnya.
 - **Stok**: porsi yang bisa dibuat per menu + bahan pembatas, tabel bahan (merah = sisa < 10%), **+ Stok** untuk belanja tambahan.
 - **Laporan**: filter Hari 1 / Hari 2 / Semua, rekonsiliasi QRIS (centang tiap transaksi yang cocok dengan mutasi, isi total mutasi bank → selisih), neraca, export.
+
+## Sewa booth (Fase 2)
+
+| Model | Biaya booth |
+| --- | --- |
+| Flat total | nominal flat |
+| Flat per hari | nominal × jumlah hari |
+| Bagi hasil | % × omzet (dasar: semua / hanya QRIS / hanya tunai) |
+| Flat + % | flat + % × omzet |
+
+- Biaya booth = flat + % × omzet + biaya lain penyelenggara (dihitung real-time).
+- *Sudah dibayar di muka*: sewa flat + biaya lain dianggap sudah keluar dari kas operasional. Kalau tidak, ikut masuk setoran.
+- **Estimasi setoran ke penyelenggara** = bagi hasil (+ sewa & biaya lain kalau belum dibayar), per hari & total. Yang belum disetor = kewajiban di neraca.
+- **Deposit booth** bukan biaya: aset di neraca sampai dicentang *Deposit sudah dikembalikan* (lalu kembali ke kas).
+- Filter per hari: sewa flat & biaya lain dibagi rata per hari.
+
+## Target sales (Fase 2)
+
+Banner tipis di atas tombol menu Kasir, hanya pada hari acara, hanya transaksi *ok* hari ini (void mengurangi progres):
+1. Belum impas → *Menuju impas: Rp1,8 jt / 2,5 jt — kurang Rp700 rb (±16 porsi lasagna)*.
+2. Sudah impas → bar target utama.
+3. Target utama tembus → toast *Target tembus!* 3 detik, banner hilang (muncul lagi kalau ada void).
+
+- Impas harian otomatis = (modal belanja + gas + tenaga + sewa flat + biaya lain) ÷ jumlah hari ÷ (1 − % bagi hasil).
+  Modal belanja = nilai stok awal + belanja tambahan. Bisa di-override.
+- Pace = target × (waktu berjalan ÷ jam buka–tutup). Hijau *Di atas pace*, merah *Ketinggalan … perlu ±N porsi/jam sampai tutup*.
+- Badge *kurang N* di tiap tombol menu (target porsi per hari), plus peringatan kalau sisa stok tidak cukup mengejar target.
+- Laporan: target vs realisasi per hari, jam impas & jam target utama tercapai.
+
+## Printer struk thermal (Fase 2)
+
+ESC/POS 58 mm (32 karakter) atau 80 mm (48 karakter). Karakter non-ASCII diganti padanannya. Logo opsional (≤384 px, GS v 0).
+
+**Jalur 1 — Bluetooth BLE (Web Bluetooth, Chrome Android):**
+1. Nyalakan Bluetooth + Lokasi di HP, nyalakan printer.
+2. Pengaturan → Printer struk → **Hubungkan BLE** → pilih printer dari daftar.
+3. **Tes print**. Printer diingat; kalau putus, aplikasi mencoba menyambung ulang otomatis.
+   Kalau setelah aplikasi ditutup printer tidak tersambung lagi, tekan **Hubungkan BLE** sekali lagi.
+
+**Jalur 2 — RawBT (printer Bluetooth Classic / non-BLE):**
+1. Install [RawBT](https://play.google.com/store/apps/details?id=ru.a402d.rawbtprinter) dari Play Store.
+2. Pair printer di pengaturan Bluetooth Android, lalu pilih printer di aplikasi RawBT.
+3. Di POS pilih jalur **RawBT** (atau biarkan BLE + centang *Auto-fallback ke RawBT*).
+
+- *Auto print struk* (default ON) mencetak setelah tiap transaksi; **🖨** di riwayat = print ulang.
+- *Tiket dapur*: item & qty huruf besar, tanpa harga, dicetak setelah struk.
+- Print gagal **tidak memblokir kasir**: transaksi tetap tersimpan, muncul toast dengan tombol *Coba lagi*.
+- **Pratinjau struk** di Pengaturan untuk cek tata letak tanpa printer.
 
 ## Rumus
 
@@ -59,9 +110,10 @@ Semua path relatif (`./…`) sehingga jalan di subfolder `https://<user>.github.
 - Laba kotor = omzet − HPP terjual. Laba bersih = laba kotor − biaya operasional − biaya booth.
 - Filter per hari: biaya operasional dibagi rata per hari (total ÷ jumlah hari).
 - Neraca (posisi saat ini):
-  - Awal: kas operasional + persediaan kemasan + persediaan bahan = **modal**.
-  - Akhir: kas operasional (− biaya operasional, − belanja stok, − bumbu flat) + kas penjualan + nilai sisa persediaan + deposit booth
-    = bagi hasil terutang + modal + laba bersih. Bumbu flat dianggap dibayar dari kas operasional.
+  - Awal: kas operasional + persediaan kemasan + persediaan bahan + deposit booth = **modal**.
+  - Akhir: kas operasional (− biaya operasional, − belanja stok, − bumbu flat, − sewa di muka, + deposit kembali) + kas penjualan
+    + nilai sisa persediaan + deposit booth = setoran penyelenggara terutang + modal + laba bersih.
+    Bumbu flat dianggap dibayar dari kas operasional.
 
 ## Export Excel (`Bazaar_YYYY-MM-DD.xlsx`)
 
@@ -71,8 +123,8 @@ Semua path relatif (`./…`) sehingga jalan di subfolder `https://<user>.github.
 | Pembelian | tanggal bon, toko, nama di bon, bahan, qty, satuan, harga satuan, total, id bon |
 | Penjualan | timestamp, id, item, total, metode, HPP, status (+ kolom bantu tanggal) |
 | Pemakaian | id transaksi, bahan, qty, nilai (void = baris negatif) |
-| Rekap Harian | omzet, HPP, laba kotor, QRIS, tunai, biaya operasional, biaya booth, laba bersih per tanggal (rumus) |
-| Neraca | awal & akhir (rumus) + cek SEIMBANG |
+| Rekap Harian | omzet, HPP, laba kotor, QRIS, tunai, biaya operasional, biaya booth, laba bersih, setoran ke penyelenggara per tanggal (rumus) |
+| Neraca | awal & akhir termasuk deposit & setoran terutang (rumus) + cek SEIMBANG |
 
 Di Android file dikirim lewat menu *Bagikan* (WA/Drive); di laptop langsung terunduh.
 
@@ -84,6 +136,7 @@ css/app.css           gaya (mobile-first, tombol ≥ 56px)
 js/core.js            logika murni: stok, HPP, laporan, neraca (bisa dites di Node)
 js/db.js              IndexedDB
 js/export.js          Excel / CSV / JSON + Web Share
+js/printer.js         struk ESC/POS, Web Bluetooth, RawBT
 js/app.js             UI
 sw.js                 service worker (offline)
 manifest.webmanifest  PWA

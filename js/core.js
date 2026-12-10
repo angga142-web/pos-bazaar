@@ -38,6 +38,9 @@ export function seedSettings(today = dateKey()) {
     ops: { gas: 100000, tenaga: 300000 },
     qris: '',
     rekon: {},
+    booth: { model: 'flat', flat: 0, persen: 0, dasar: 'semua', dibayarDiMuka: true, deposit: 0, depositKembali: false, lain: [] },
+    jamBuka: '10:00', jamTutup: '21:00', targetHarian: 5600000, tampilTarget: true, impasOverride: 0,
+    printer: { jalur: 'ble', autoFallback: true, lebar: 32, autoPrint: true, tiketDapur: false, logo: '' },
     bahan: [
       B('daging', 'Daging giling', 'g', 7500, 90),
       B('sheet', 'Lasagna sheet', 'lembar', 300, 1467),
@@ -57,13 +60,13 @@ export function seedSettings(today = dateKey()) {
       B('plastik', 'Plastik', 'pcs', 400, 150, 'kemasan'),
     ],
     menu: [
-      { id: 'lasagna', nama: 'Lasagna', harga: 45000, target: 120, bumbu: 1000, resep: [
+      { id: 'lasagna', nama: 'Lasagna', harga: 45000, target: 120, targetHari: 60, bumbu: 1000, resep: [
         ['daging', 35], ['sheet', 2.5], ['mozza', 15], ['parmesan', 3], ['sauTomat', 30], ['sauSpageti', 20],
         ['susu', 50], ['terigu', 5], ['tray', 1], ['sfork', 1], ['plastik', 1]].map(([bahanId, qty]) => ({ bahanId, qty })) },
-      { id: 'pasta', nama: 'Pasta', harga: 35000, target: 80, bumbu: 800, resep: [
+      { id: 'pasta', nama: 'Pasta', harga: 35000, target: 80, targetHari: 40, bumbu: 800, resep: [
         ['pasta', 60], ['daging', 25], ['sauSpageti', 40], ['sauTomat', 30], ['parmesan', 3], ['thinwall', 1],
         ['sfork', 1], ['sambal', 1], ['plastik', 1]].map(([bahanId, qty]) => ({ bahanId, qty })) },
-      { id: 'mac', nama: 'Mac n Cheese', harga: 25000, target: 120, bumbu: 500, resep: [
+      { id: 'mac', nama: 'Mac n Cheese', harga: 25000, target: 120, targetHari: 60, bumbu: 500, resep: [
         ['macaroni', 35], ['mozza', 15], ['susu', 40], ['terigu', 5], ['cup', 1], ['sfork', 1]]
         .map(([bahanId, qty]) => ({ bahanId, qty })) },
     ],
@@ -143,10 +146,24 @@ export function buildTx(settings, stock, cart, metode, bayar = 0, ts = Date.now(
     kembali: metode === 'tunai' ? bayar - total : 0, hpp, bumbu, usage, status: 'ok', cocok: false };
 }
 
-// ---------- Laporan ----------
+// ---------- Booth (Fase 2) ----------
 export const opsTotal = (s) => (+s.ops.gas || 0) + (+s.ops.tenaga || 0);
-export const boothCost = (_s, _omzet) => 0; // Fase 2
+/** sewa flat untuk seluruh acara */
+export const boothFlatTotal = (S) => {
+  const b = S.booth, f = +b.flat || 0;
+  return b.model === 'perHari' ? f * (S.jumlahHari || 1) : b.model === 'persen' ? 0 : f;
+};
+export const boothPct = (S) => ['persen', 'flatPersen'].includes(S.booth.model) ? (+S.booth.persen || 0) / 100 : 0;
+export const lainTotal = (S) => (S.booth.lain || []).reduce((a, x) => a + (+x.rp || 0), 0);
+/** frac = porsi biaya tetap (1 = seluruh acara, 1/jumlahHari = satu hari) */
+export function boothCalc(S, omzet, qris, tunai, frac = 1) {
+  const basis = S.booth.dasar === 'qris' ? qris : S.booth.dasar === 'tunai' ? tunai : omzet;
+  const flat = boothFlatTotal(S) * frac, lain = lainTotal(S) * frac, pct = boothPct(S), bagiHasil = pct * basis;
+  const prepaid = !!S.booth.dibayarDiMuka;
+  return { flat, lain, pct, basis, bagiHasil, total: flat + lain + bagiHasil, setoran: bagiHasil + (prepaid ? 0 : flat + lain) };
+}
 
+// ---------- Laporan ----------
 export function inFilter(settings, tx, filter) {
   return filter === 'all' || dayIndex(tx.tanggal, settings.tanggalMulai) === +filter;
 }
@@ -166,11 +183,12 @@ export function report(settings, txs, filter = 'all') {
   }
   const frac = filter === 'all' ? 1 : 1 / (settings.jumlahHari || 1);
   const ops = opsTotal(settings) * frac;
-  const booth = boothCost(settings, omzet);
+  const bo = boothCalc(settings, omzet, qris, tunai, frac);
   const labaKotor = omzet - hpp;
   return { nTx: ok.length, nVoid: voids.length, omzet, hpp, bumbu, hppBahan: hpp - bumbu, labaKotor,
     foodCost: omzet ? hpp / omzet : 0, ops, gas: (+settings.ops.gas || 0) * frac, tenaga: (+settings.ops.tenaga || 0) * frac,
-    booth, labaBersih: labaKotor - ops - booth, qris, tunai, nQris, nTunai, porsi, txQris: ok.filter(t => t.metode === 'qris') };
+    booth: bo.total, boothDetail: bo, labaBersih: labaKotor - ops - bo.total, qris, tunai, nQris, nTunai, porsi,
+    txQris: ok.filter(t => t.metode === 'qris') };
 }
 
 export function balance(settings, txs, purchases) {
@@ -182,15 +200,103 @@ export function balance(settings, txs, purchases) {
     persAkhir += stock[b.id].nilai;
   }
   const kasOps = +settings.kasOperasional || 0;
-  const modal = kasOps + persKemasan + persBahan;
-  const r = report(settings, txs, 'all');
+  const depositAwal = +settings.booth.deposit || 0, kembali = !!settings.booth.depositKembali;
+  const modal = kasOps + persKemasan + persBahan + depositAwal;
+  const r = report(settings, txs, 'all'), bo = r.boothDetail;
   const belanja = purchases.reduce((a, p) => a + (+p.total || 0), 0);
-  const kasOpsAkhir = kasOps - r.ops - belanja - r.bumbu;
-  const deposit = 0, bagiHasilTerutang = 0; // Fase 2
+  const boothPrepaid = settings.booth.dibayarDiMuka ? bo.flat + bo.lain : 0;
+  const kasOpsAkhir = kasOps - r.ops - belanja - r.bumbu - boothPrepaid + (kembali ? depositAwal : 0);
+  const deposit = kembali ? 0 : depositAwal, bagiHasilTerutang = bo.setoran;
   const totalAset = kasOpsAkhir + r.omzet + persAkhir + deposit;
   const totalPasiva = bagiHasilTerutang + modal + r.labaBersih;
-  return { awal: { kasOps, persKemasan, persBahan, modal },
-    akhir: { kasOps: kasOpsAkhir, belanja, bumbu: r.bumbu, ops: r.ops, kasPenjualan: r.omzet, persediaan: persAkhir, deposit,
-      totalAset, bagiHasilTerutang, modal, laba: r.labaBersih, totalPasiva },
+  return { awal: { kasOps, persKemasan, persBahan, deposit: depositAwal, modal },
+    akhir: { kasOps: kasOpsAkhir, belanja, bumbu: r.bumbu, ops: r.ops, boothPrepaid, depositKembali: kembali ? depositAwal : 0,
+      kasPenjualan: r.omzet, persediaan: persAkhir, deposit, totalAset, bagiHasilTerutang, modal, laba: r.labaBersih, totalPasiva },
     seimbang: Math.abs(totalAset - totalPasiva) < 0.5 };
+}
+
+// ---------- Target sales (Fase 2) ----------
+const hhmm = (s) => { const [h, m] = String(s || '0:0').split(':').map(Number); return h * 60 + (m || 0); };
+export function minutesNow(ts = Date.now()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour12: false, hour: '2-digit', minute: '2-digit' })
+    .formatToParts(new Date(ts)).map(x => [x.type, x.value]));
+  return (+p.hour % 24) * 60 + +p.minute;
+}
+/** Target impas omzet per hari */
+export function impasAuto(S, purchases) {
+  const modalBelanja = S.bahan.reduce((a, b) => a + (+b.stokAwal || 0) * (+b.harga || 0), 0)
+    + purchases.reduce((a, p) => a + (+p.total || 0), 0);
+  const tetap = opsTotal(S) + boothFlatTotal(S) + lainTotal(S);
+  return (modalBelanja + tetap) / (S.jumlahHari || 1) / Math.max(0.01, 1 - boothPct(S));
+}
+export const impasHarian = (S, purchases) => (+S.impasOverride > 0 ? +S.impasOverride : impasAuto(S, purchases));
+
+/** jam (ts) saat omzet kumulatif hari itu pertama kali ≥ nilai */
+export function reachedAt(okTxsSorted, value) {
+  let cum = 0;
+  for (const t of okTxsSorted) { cum += t.total; if (cum >= value) return t.ts; }
+  return null;
+}
+
+export function targetStatus(S, txs, purchases, stock, now = Date.now()) {
+  const dk = dateKey(now);
+  const ok = txs.filter(t => t.status === 'ok' && t.tanggal === dk).sort((a, b) => a.ts - b.ts);
+  const omzet = ok.reduce((a, t) => a + t.total, 0);
+  const sold = {}; let porsiTot = 0;
+  for (const t of ok) for (const i of t.items) { sold[i.menuId] = (sold[i.menuId] || 0) + i.qty; porsiTot += i.qty; }
+  const impas = impasHarian(S, purchases), utama = +S.targetHarian || 0;
+  const active = omzet < impas ? { jenis: 'impas', target: impas } : omzet < utama ? { jenis: 'utama', target: utama } : null;
+  const topMenu = [...S.menu].sort((a, b) => b.harga - a.harga)[0];
+  const avgPorsi = porsiTot ? omzet / porsiTot : S.menu.reduce((a, m) => a + +m.harga, 0) / (S.menu.length || 1);
+  let pace = null;
+  if (active) {
+    active.kurang = active.target - omzet;
+    active.porsiTop = topMenu ? Math.ceil(active.kurang / topMenu.harga) : 0;
+    active.topNama = topMenu?.nama || '';
+    const open = hhmm(S.jamBuka), close = hhmm(S.jamTutup), m = minutesNow(now);
+    if (close > open && m >= open && m < close) {
+      const expected = active.target * (m - open) / (close - open);
+      const jamSisa = (close - m) / 60;
+      pace = { delta: omzet - expected, perJam: Math.ceil(active.kurang / avgPorsi / Math.max(jamSisa, 1 / 60)), jamSisa };
+    }
+  }
+  const menus = S.menu.map(mn => {
+    const kurang = Math.max(0, (+mn.targetHari || 0) - (sold[mn.id] || 0));
+    const bisa = portionsLeft(S, mn, stock).n;
+    return { id: mn.id, nama: mn.nama, sold: sold[mn.id] || 0, target: +mn.targetHari || 0, kurang, bisa, stokKurang: kurang > bisa };
+  });
+  return { dk, omzet, impas, utama, active, pace, menus, tembus: utama > 0 && omzet >= utama };
+}
+
+/** target vs realisasi per hari acara */
+export function targetPerDay(S, txs, purchases) {
+  const impas = impasHarian(S, purchases), out = [];
+  for (let d = 1; d <= S.jumlahHari; d++) {
+    const ok = txs.filter(t => t.status === 'ok' && dayIndex(t.tanggal, S.tanggalMulai) === d).sort((a, b) => a.ts - b.ts);
+    const omzet = ok.reduce((a, t) => a + t.total, 0);
+    const sold = {}; for (const t of ok) for (const i of t.items) sold[i.menuId] = (sold[i.menuId] || 0) + i.qty;
+    out.push({ hari: d, omzet, impas, utama: +S.targetHarian || 0, jamImpas: reachedAt(ok, impas),
+      jamUtama: +S.targetHarian > 0 ? reachedAt(ok, +S.targetHarian) : null,
+      menus: S.menu.map(m => ({ nama: m.nama, sold: sold[m.id] || 0, target: +m.targetHari || 0 })) });
+  }
+  return out;
+}
+
+/** Rp singkat: 1,8 jt / 700 rb */
+export function fmtShort(n, rp = true) {
+  const v = Math.round(Number(n) || 0), a = Math.abs(v), sg = v < 0 ? '-' : '';
+  const body = a >= 1e6 ? (Math.round(a / 1e5) / 10).toLocaleString('id-ID') + ' jt'
+    : a >= 1e3 ? Math.round(a / 1e3).toLocaleString('id-ID') + ' rb' : a.toLocaleString('id-ID');
+  return sg + (rp ? 'Rp' : '') + body;
+}
+
+// ---------- Default untuk data lama ----------
+export function withDefaults(S) {
+  const seed = seedSettings(S.tanggalMulai);
+  for (const k of ['booth', 'jamBuka', 'jamTutup', 'targetHarian', 'tampilTarget', 'impasOverride', 'printer'])
+    if (S[k] === undefined) S[k] = seed[k];
+  S.booth = { ...seed.booth, ...S.booth }; S.printer = { ...seed.printer, ...S.printer };
+  const th = { lasagna: 60, pasta: 40, mac: 60 };
+  for (const m of S.menu) if (m.targetHari === undefined) m.targetHari = th[m.id] ?? Math.round((+m.target || 0) / (S.jumlahHari || 1));
+  return S;
 }

@@ -1,5 +1,5 @@
 // Export Excel (ExcelJS, rumus SUMIFS), CSV, JSON + Web Share
-import { computeStock, report, balance, stampStr, dateKey, dayIndex, opsTotal } from './core.js';
+import { computeStock, report, balance, stampStr, dateKey, dayIndex, opsTotal, boothFlatTotal, boothPct, lainTotal } from './core.js';
 
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const RP = '"Rp"#,##0;-"Rp"#,##0';
@@ -82,47 +82,54 @@ export async function buildWorkbook(S, txs, purchases) {
   const nB = S.bahan.length + 1;
 
   // 5. Rekap Harian
-  const wsR = sheet(wb, 'Rekap Harian', ['Tanggal', 'Omzet', 'HPP', 'Laba kotor', 'QRIS', 'Tunai', 'Biaya operasional', 'Biaya booth', 'Laba bersih'],
-    [12, 14, 14, 14, 14, 14, 16, 13, 14]);
+  const wsR = sheet(wb, 'Rekap Harian', ['Tanggal', 'Omzet', 'HPP', 'Laba kotor', 'QRIS', 'Tunai', 'Biaya operasional', 'Biaya booth', 'Laba bersih', 'Setoran ke penyelenggara'],
+    [12, 14, 14, 14, 14, 14, 16, 14, 14, 18]);
   const dates = new Set();
   for (let d = 0; d < S.jumlahHari; d++) dates.add(dateKey(Date.parse(S.tanggalMulai + 'T12:00:00+07:00') + d * 86400000));
   txs.forEach(t => dates.add(t.tanggal));
   const opsDay = opsTotal(S) / (S.jumlahHari || 1);
+  const fixDay = (boothFlatTotal(S) + lainTotal(S)) / (S.jumlahHari || 1), pct = boothPct(S);
+  const basisCol = { semua: 'B', qris: 'E', tunai: 'F' }[S.booth.dasar] || 'B', prepaid = !!S.booth.dibayarDiMuka;
   const dayList = [...dates].sort();
   dayList.forEach((dk, i) => {
     const r = i + 2, d = dayIndex(dk, S.tanggalMulai);
     const inEvent = d >= 1 && d <= S.jumlahHari;
     const rep = report(S, txs.filter(t => t.tanggal === dk), 'all');
     const k = (col, extra = '') => `SUMIFS(Penjualan!$${col}:$${col},Penjualan!$H:$H,$A${r},Penjualan!$G:$G,"ok"${extra})`;
-    const ops = inEvent ? opsDay : 0;
+    const ops = inEvent ? opsDay : 0, fix = inEvent ? fixDay : 0;
+    const basis = { B: rep.omzet, E: rep.qris, F: rep.tunai }[basisCol], booth = fix + pct * basis;
     wsR.addRow([dk, F(k('D'), rep.omzet), F(k('F'), rep.hpp), F(`B${r}-C${r}`, rep.labaKotor),
-      F(k('D', ',Penjualan!$E:$E,"QRIS"'), rep.qris), F(k('D', ',Penjualan!$E:$E,"TUNAI"'), rep.tunai), ops, 0,
-      F(`D${r}-G${r}-H${r}`, rep.labaKotor - ops)]);
+      F(k('D', ',Penjualan!$E:$E,"QRIS"'), rep.qris), F(k('D', ',Penjualan!$E:$E,"TUNAI"'), rep.tunai), ops,
+      F(`${fix}+${pct}*${basisCol}${r}`, booth), F(`D${r}-G${r}-H${r}`, rep.labaKotor - ops - booth),
+      F(`${prepaid ? 0 : fix}+${pct}*${basisCol}${r}`, (prepaid ? 0 : fix) + pct * basis)]);
   });
   const last = dayList.length + 1, tr = last + 1;
-  const tot = wsR.addRow(['TOTAL', ...'BCDEFGHI'.split('').map(c => F(`SUM(${c}2:${c}${last})`, undefined))]);
+  const tot = wsR.addRow(['TOTAL', ...'BCDEFGHIJ'.split('').map(c => F(`SUM(${c}2:${c}${last})`, undefined))]);
   tot.font = { bold: true };
 
   // 6. Neraca
   const nr = balance(S, txs, purchases);
-  const wsN = sheet(wb, 'Neraca', ['Pos', 'Nilai'], [42, 16]);
+  const wsN = sheet(wb, 'Neraca', ['Pos', 'Nilai'], [62, 16]);
   const add = (label, v, bold) => { const row = wsN.addRow([label, v]); if (bold) row.font = { bold: true }; return row.number; };
   add('NERACA AWAL', null, true);
   const rKas = add('Kas operasional', nr.awal.kasOps);
   const rKem = add('Persediaan kemasan', F(`SUMPRODUCT((Bahan!J2:J${nB}="kemasan")*Bahan!C2:C${nB}*Bahan!I2:I${nB})`, nr.awal.persKemasan));
   const rBah = add('Persediaan bahan', F(`SUMPRODUCT((Bahan!J2:J${nB}<>"kemasan")*Bahan!C2:C${nB}*Bahan!I2:I${nB})`, nr.awal.persBahan));
-  const rModal = add('Modal', F(`B${rKas}+B${rKem}+B${rBah}`, nr.awal.modal), true);
+  const rDep0 = add('Deposit booth', nr.awal.deposit);
+  const rModal = add('Modal', F(`B${rKas}+B${rKem}+B${rBah}+B${rDep0}`, nr.awal.modal), true);
   add('', null);
   add('NERACA AKHIR — Aset', null, true);
   const rBumbu = add('  (info) Bumbu flat terpakai', nr.akhir.bumbu);
-  const rKasAk = add('Kas operasional (− biaya, − belanja, − bumbu)',
-    F(`B${rKas}-'Rekap Harian'!G${tr}-'Rekap Harian'!H${tr}-SUM(Pembelian!H:H)-B${rBumbu}`, nr.akhir.kasOps));
+  const rPre = add('  (info) Sewa & biaya lain dibayar di muka', nr.akhir.boothPrepaid);
+  const rDepK = add('  (info) Deposit kembali', nr.akhir.depositKembali);
+  const rKasAk = add('Kas operasional (− biaya, − belanja, − bumbu, − sewa di muka, + deposit kembali)',
+    F(`B${rKas}-'Rekap Harian'!G${tr}-B${rPre}-SUM(Pembelian!H:H)-B${rBumbu}+B${rDepK}`, nr.akhir.kasOps));
   const rJual = add('Kas penjualan', F(`'Rekap Harian'!B${tr}`, nr.akhir.kasPenjualan));
   const rPers = add('Nilai sisa persediaan', F(`SUM(Bahan!H2:H${nB})`, nr.akhir.persediaan));
-  const rDep = add('Deposit booth', 0);
+  const rDep = add('Deposit booth', nr.akhir.deposit);
   const rAset = add('Total aset', F(`B${rKasAk}+B${rJual}+B${rPers}+B${rDep}`, nr.akhir.totalAset), true);
   add('NERACA AKHIR — Kewajiban & Modal', null, true);
-  const rBH = add('Bagi hasil terutang', 0);
+  const rBH = add('Setoran penyelenggara terutang', F(`'Rekap Harian'!J${tr}`, nr.akhir.bagiHasilTerutang));
   const rM2 = add('Modal', F(`B${rModal}`, nr.akhir.modal));
   const rLaba = add('Laba bersih', F(`'Rekap Harian'!I${tr}`, nr.akhir.laba));
   const rPas = add('Total kewajiban + modal', F(`B${rBH}+B${rM2}+B${rLaba}`, nr.akhir.totalPasiva), true);
@@ -130,7 +137,7 @@ export async function buildWorkbook(S, txs, purchases) {
 
   // Format Rupiah
   const fmt = (ws, cols) => cols.forEach(c => { ws.getColumn(c).numFmt = RP; });
-  fmt(wsB, [7, 8, 9]); fmt(wsP, [7, 8]); fmt(wsJ, [4, 6]); fmt(wsU, [4]); fmt(wsR, [2, 3, 4, 5, 6, 7, 8, 9]); fmt(wsN, [2]);
+  fmt(wsB, [7, 8, 9]); fmt(wsP, [7, 8]); fmt(wsJ, [4, 6]); fmt(wsU, [4]); fmt(wsR, [2, 3, 4, 5, 6, 7, 8, 9, 10]); fmt(wsN, [2]);
   wsB.getColumn(7).numFmt = '"Rp"#,##0.00';
   [3, 4, 5, 6].forEach(c => { wsB.getColumn(c).numFmt = '#,##0.##'; });
   wsU.getColumn(3).numFmt = '#,##0.##';
