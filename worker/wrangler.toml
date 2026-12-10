@@ -1,0 +1,14 @@
+name = "pos-bazaar-ai"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+# Origin GitHub Pages yang boleh memanggil Worker (pisahkan koma kalau lebih dari satu).
+# Ganti <user> dengan username GitHub kamu. Ini bukan rahasia.
+ALLOWED_ORIGIN = "https://<user>.github.io"
+CLAUDE_MODEL = "claude-sonnet-5-5"
+
+# Rahasia (JANGAN ditulis di file ini) — isi lewat:
+#   npx wrangler secret put ANTHROPIC_API_KEY
+#   npx wrangler secret put POS_PIN

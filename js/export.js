@@ -158,8 +158,9 @@ export function exportCSV(txs) {
   return shareOrDownload(blob, `Transaksi_${dateKey()}.csv`);
 }
 
-export function exportJSON(S, txs, purchases) {
-  const data = { app: 'pos-bazaar', version: 1, exportedAt: new Date().toISOString(), settings: S, tx: txs, purchases };
+export function exportJSON(S, txs, purchases, bons = []) {
+  const settings = { ...S, ai: { ...S.ai, pin: '' } }; // PIN Worker tidak ikut backup
+  const data = { app: 'pos-bazaar', version: 1, exportedAt: new Date().toISOString(), settings, tx: txs, purchases, bons };
   const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
   const stamp = stampStr(Date.now()).replace(/[: ]/g, '').slice(0, 13);
   return shareOrDownload(blob, `Backup_POS_${stamp}.json`);

@@ -1,5 +1,5 @@
-// IndexedDB sederhana: store 'kv' (pengaturan), 'tx' (transaksi), 'purchases' (stok masuk)
-const DB_NAME = 'pos-bazaar', VER = 1;
+// IndexedDB sederhana: store 'kv' (pengaturan), 'tx' (transaksi), 'purchases' (stok masuk), 'bons' (riwayat foto bon)
+const DB_NAME = 'pos-bazaar', VER = 2;
 let dbp;
 
 function open() {
@@ -10,6 +10,7 @@ function open() {
       if (!d.objectStoreNames.contains('kv')) d.createObjectStore('kv');
       if (!d.objectStoreNames.contains('tx')) d.createObjectStore('tx', { keyPath: 'id' });
       if (!d.objectStoreNames.contains('purchases')) d.createObjectStore('purchases', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('bons')) d.createObjectStore('bons', { keyPath: 'id' });
     };
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);

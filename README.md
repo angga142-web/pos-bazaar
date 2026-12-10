@@ -101,6 +101,54 @@ ESC/POS 58 mm (32 karakter) atau 80 mm (48 karakter). Karakter non-ASCII diganti
 - Print gagal **tidak memblokir kasir**: transaksi tetap tersimpan, muncul toast dengan tombol *Coba lagi*.
 - **Pratinjau struk** di Pengaturan untuk cek tata letak tanpa printer.
 
+## Foto bon & resep dengan AI (Fase 3)
+
+Tab **🧾 Belanja**: foto bon (kamera atau galeri, boleh beberapa foto untuk bon panjang) → **Baca bon** → layar **Review**:
+- tiap baris dicocokkan ke bahan (otomatis mirip-nama, dan **diingat** untuk bon berikutnya), atau **Bahan baru** / **Abaikan (bukan stok)**;
+- satuan beda (mis. `slop` → `pcs`) ditanya sekali "1 slop = … pcs" lalu disimpan sebagai aturan; kg→g dan l→ml otomatis;
+- baris kuning = qty × harga ≠ total, tidak jelas di foto, atau konversi belum diisi; selisih total item vs total bon ditampilkan;
+- **Simpan ke Stok** baru menambah stok (harga rata-rata tertimbang) + tercatat di Pembelian. Tidak ada yang tersimpan otomatis.
+Riwayat bon (dengan thumbnail) ada di bawahnya. Tanpa AI: **Isi bon manual**.
+
+**Resep dari foto / teks**: Pengaturan → Menu → **📷 Resep dari foto / teks**. Isi "resep untuk berapa porsi", tulis resep
+(satu bahan per baris, mis. `Daging giling 2 kg`) dan/atau foto resep → **Baca dengan AI** atau **Baca teks (tanpa AI)**.
+Qty dibagi jumlah porsi. "Ganti bahan resep lama" mempertahankan kemasan (tray, sfork, …). Bahan baru dibuat dengan stok 0 & harga 0 —
+isi stok awal & harganya di Pengaturan → Bahan.
+
+Urutan provider diatur di **Pengaturan → Baca foto (AI)** (utama + fallback otomatis). URL & PIN hanya disimpan di HP, PIN tidak ikut Export JSON.
+
+### A. Ollama di PC (gratis, utama)
+
+1. Install [Ollama](https://ollama.com) di PC, lalu unduh model vision:
+   ```
+   ollama pull qwen2.5vl:7b
+   ```
+2. Izinkan halaman GitHub Pages memanggil Ollama — set environment variable (Windows: *Edit the system environment variables*):
+   ```
+   OLLAMA_ORIGINS=https://<user>.github.io
+   ```
+   lalu **restart Ollama** (keluar dari tray, buka lagi).
+3. Install [Tailscale](https://tailscale.com) di PC **dan** HP, login akun yang sama. Di admin console Tailscale aktifkan **MagicDNS** dan **HTTPS Certificates**.
+4. Di PC, buka HTTPS ke Ollama di jaringan Tailscale:
+   ```
+   tailscale serve --bg 11434
+   ```
+   Alamatnya terlihat di `tailscale serve status`, mis. `https://nama-pc.tailXXXX.ts.net`.
+5. Di POS: Pengaturan → Baca foto (AI) → **Base URL** = alamat itu, Model `qwen2.5vl:7b`, Timeout 180 → **Tes koneksi Ollama**
+   (akan memperingatkan kalau model belum di-pull).
+
+PC harus menyala & Tailscale aktif di HP selama bazar. Satu foto bon ±20–90 detik tergantung GPU.
+
+### B. Claude via Cloudflare Worker (fallback berbayar per pemakaian)
+
+Lihat [`worker/README.md`](worker/README.md): `npm install`, ganti `<user>` di `wrangler.toml`,
+`npx wrangler secret put ANTHROPIC_API_KEY`, `npx wrangler secret put POS_PIN`, `npx wrangler deploy`.
+Lalu isi **URL Worker** + **PIN** di Pengaturan → **Tes Worker**. Model default `claude-sonnet-5-5`.
+
+### Tes fallback
+
+Matikan PC (atau isi Base URL Ollama yang salah) → Baca bon → muncul toast "Pakai fallback…" dan Review bertanda "dibaca Claude (Worker)".
+
 ## Rumus
 
 - HPP per porsi = Σ(qty resep × harga rata-rata bahan) + bumbu flat.
@@ -137,10 +185,13 @@ js/core.js            logika murni: stok, HPP, laporan, neraca (bisa dites di No
 js/db.js              IndexedDB
 js/export.js          Excel / CSV / JSON + Web Share
 js/printer.js         struk ESC/POS, Web Bluetooth, RawBT
+js/ai.js              baca foto: kompres, Ollama, Worker, fallback
+js/ai-schema.js       skema JSON + prompt (dipakai app & Worker)
 js/app.js             UI
 sw.js                 service worker (offline)
 manifest.webmanifest  PWA
 vendor/               ExcelJS 4.4.0
+worker/               Cloudflare Worker (Claude) — tidak ikut di-serve sebagai app
 ```
 
 ## Tes lokal

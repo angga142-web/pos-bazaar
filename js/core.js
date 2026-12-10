@@ -41,6 +41,8 @@ export function seedSettings(today = dateKey()) {
     booth: { model: 'flat', flat: 0, persen: 0, dasar: 'semua', dibayarDiMuka: true, deposit: 0, depositKembali: false, lain: [] },
     jamBuka: '10:00', jamTutup: '21:00', targetHarian: 5600000, tampilTarget: true, impasOverride: 0,
     printer: { jalur: 'ble', autoFallback: true, lebar: 32, autoPrint: true, tiketDapur: false, logo: '' },
+    ai: { provider: 'ollama', autoFallback: true, ollamaUrl: '', ollamaModel: 'qwen2.5vl:7b', timeout: 180, workerUrl: '', pin: '' },
+    bonMap: {}, konversi: {},
     bahan: [
       B('daging', 'Daging giling', 'g', 7500, 90),
       B('sheet', 'Lasagna sheet', 'lembar', 300, 1467),
@@ -293,10 +295,71 @@ export function fmtShort(n, rp = true) {
 // ---------- Default untuk data lama ----------
 export function withDefaults(S) {
   const seed = seedSettings(S.tanggalMulai);
-  for (const k of ['booth', 'jamBuka', 'jamTutup', 'targetHarian', 'tampilTarget', 'impasOverride', 'printer'])
+  for (const k of ['booth', 'jamBuka', 'jamTutup', 'targetHarian', 'tampilTarget', 'impasOverride', 'printer', 'ai', 'bonMap', 'konversi'])
     if (S[k] === undefined) S[k] = seed[k];
-  S.booth = { ...seed.booth, ...S.booth }; S.printer = { ...seed.printer, ...S.printer };
+  S.booth = { ...seed.booth, ...S.booth }; S.printer = { ...seed.printer, ...S.printer }; S.ai = { ...seed.ai, ...S.ai };
   const th = { lasagna: 60, pasta: 40, mac: 60 };
   for (const m of S.menu) if (m.targetHari === undefined) m.targetHari = th[m.id] ?? Math.round((+m.target || 0) / (S.jumlahHari || 1));
   return S;
+}
+
+// ---------- Foto bon / resep → bahan (Fase 3) ----------
+export const normName = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/[^a-z0-9]+/g, ' ').trim();
+const bigrams = (s) => { const t = ' ' + s + ' ', out = []; for (let i = 0; i < t.length - 1; i++) out.push(t.slice(i, i + 2)); return out; };
+/** kemiripan 0..1 (Dice bigram + bonus kata yang sama) */
+export function similarity(a, b) {
+  a = normName(a); b = normName(b); if (!a || !b) return 0;
+  if (a === b) return 1;
+  const A = bigrams(a), B = bigrams(b), pool = [...B]; let hit = 0;
+  for (const g of A) { const i = pool.indexOf(g); if (i >= 0) { hit++; pool.splice(i, 1); } }
+  const dice = 2 * hit / (A.length + B.length);
+  const wa = a.split(' ').filter(w => w.length > 2), wb = new Set(b.split(' ').filter(w => w.length > 2));
+  const share = wa.filter(w => wb.has(w) || [...wb].some(x => x.startsWith(w) || w.startsWith(x))).length;
+  return Math.min(1, dice + (share ? 0.25 : 0));
+}
+/** pilihan mapping: id bahan | '__abaikan' | '__baru' (+ skor) */
+export function bestMatch(S, nama, memory = S.bonMap || {}) {
+  const mem = memory[normName(nama)];
+  if (mem && (mem === '__abaikan' || S.bahan.some(b => b.id === mem))) return { pilih: mem, skor: 1, ingat: true };
+  let best = null, skor = 0;
+  for (const b of S.bahan) { const k = similarity(nama, b.nama); if (k > skor) { skor = k; best = b.id; } }
+  return skor >= 0.45 ? { pilih: best, skor } : { pilih: '__baru', skor };
+}
+
+const UNIT = { kg: 'kg', kilo: 'kg', kilogram: 'kg', g: 'g', gr: 'g', grm: 'g', gram: 'g', l: 'l', lt: 'l', ltr: 'l', liter: 'l',
+  ml: 'ml', mili: 'ml', pcs: 'pcs', pc: 'pcs', bh: 'pcs', buah: 'pcs', biji: 'pcs', bj: 'pcs', butir: 'pcs', unit: 'pcs',
+  lbr: 'lembar', lembar: 'lembar', sheet: 'lembar', btl: 'btl', botol: 'btl', pak: 'pack', pack: 'pack', pck: 'pack', pk: 'pack' };
+export const normUnit = (u) => { const k = String(u || '').toLowerCase().replace(/[^a-z]/g, ''); return UNIT[k] || k; };
+const BASE = { kg: ['g', 1000], g: ['g', 1], l: ['ml', 1000], ml: ['ml', 1] };
+/** faktor konversi satuan bon → satuan bahan; null kalau harus ditanya */
+export function unitFactor(S, fromUnit, bahan) {
+  const f = normUnit(fromUnit), t = normUnit(bahan.satuan);
+  if (f === t || !f) return 1;
+  const rule = S.konversi?.[`${f}>${bahan.id}`]; if (rule > 0) return rule;
+  if (BASE[f] && BASE[t] && BASE[f][0] === BASE[t][0]) return BASE[f][1] / BASE[t][1];
+  return null;
+}
+
+const UNIT_WORDS = 'g gr gram kg kilo ml l lt liter ltr sdm sdt lembar lbr pcs pc buah bh butir siung slice pack pak sachet btl botol cup tray ons'.split(' ');
+const qtyVal = (s) => { s = s.replace(',', '.'); if (s.includes('/')) { const [a, b] = s.split('/').map(Number); return b ? a / b : 0; } return parseFloat(s) || 0; };
+/** parser resep teks sederhana (tanpa AI): satu bahan per baris */
+export function parseRecipeText(text) {
+  let porsi = 0; const items = [];
+  const lines = String(text || '').split(/\n|;|,(?=\s*[a-zA-Z])/).map(l => l.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').trim()).filter(Boolean);
+  const Q = '(\\d+(?:[.,]\\d+)?(?:\\/\\d+)?)';
+  for (const line of lines) {
+    const pm = line.match(/(?:untuk|utk|jadi|hasil)?\s*(\d+)\s*porsi/i); if (pm && !/\d\s*(g|gr|ml|kg)\b/i.test(line)) { porsi = +pm[1]; continue; }
+    let m = line.match(new RegExp(`^(.+?)\\s*[:=]?\\s+${Q}\\s*([a-zA-Z]+)?\\.?$`));
+    if (m && (!m[3] || UNIT_WORDS.includes(m[3].toLowerCase()))) { items.push({ nama: m[1].replace(/[:=]$/, '').trim(), qty: qtyVal(m[2]), satuan: m[3] || 'pcs', tidak_jelas: false }); continue; }
+    m = line.match(new RegExp(`^${Q}\\s*([a-zA-Z]+)?\\s+(.+)$`));
+    if (m) {
+      const u = (m[2] || '').toLowerCase();
+      if (UNIT_WORDS.includes(u)) items.push({ nama: m[3].trim(), qty: qtyVal(m[1]), satuan: m[2], tidak_jelas: false });
+      else items.push({ nama: ((m[2] || '') + ' ' + m[3]).trim(), qty: qtyVal(m[1]), satuan: 'pcs', tidak_jelas: false });
+      continue;
+    }
+    items.push({ nama: line, qty: 0, satuan: '', tidak_jelas: true });
+  }
+  return { porsi, items };
 }

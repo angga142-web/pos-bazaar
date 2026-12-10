@@ -2,13 +2,14 @@ import * as C from './core.js';
 import * as DB from './db.js';
 import { exportExcel, exportCSV, exportJSON } from './export.js';
 import * as PR from './printer.js';
+import * as AI from './ai.js';
 
 const { fmtRp, fmtNum, fmtShort } = C;
 const fmtPrice = (v) => Math.abs(v) < 1000 && Math.round(v) !== v ? 'Rp' + fmtNum(v, 2) : fmtRp(v);
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-const st = { S: null, txs: [], purchases: [], cart: {}, view: 'kasir', filter: '1' };
+const st = { S: null, txs: [], purchases: [], bons: [], cart: {}, view: 'kasir', filter: '1' };
 let stock = {};
 
 // ---------- util UI ----------
@@ -39,7 +40,7 @@ const todayKey = () => C.dateKey();
 function refresh() {
   stock = C.computeStock(st.S, st.txs, st.purchases);
   renderTop();
-  ({ kasir: renderKasir, stok: renderStok, laporan: renderLaporan, atur: renderAtur })[st.view]();
+  ({ kasir: renderKasir, stok: renderStok, belanja: renderBelanja, laporan: renderLaporan, atur: renderAtur })[st.view]();
 }
 
 function renderTop() {
@@ -303,6 +304,291 @@ function renderLaporan() {
     <button data-act="json" style="width:100%;margin-top:8px">Backup JSON</button>`;
 }
 
+// ---------- BELANJA: foto bon → stok (Fase 3) ----------
+const bon = { photos: [] };      // foto yang dipilih: {dataURL, b64, thumb}
+let rv = null;                   // state layar review bon
+const rs = { photos: [], i: 0, text: '', porsi: 1, rv: null }; // resep dari foto/teks
+
+function aiLabel() {
+  const a = st.S.ai, has = { ollama: !!a.ollamaUrl, worker: !!a.workerUrl };
+  const order = a.provider === 'worker' ? ['worker', 'ollama'] : ['ollama', 'worker'];
+  const list = (a.autoFallback ? order : order.slice(0, 1)).filter(p => has[p]);
+  return list.map(p => AI.PROVIDER_LABEL[p]).join(' → ');
+}
+function renderBelanja() {
+  const prov = aiLabel();
+  const thumbs = bon.photos.map((p, i) => `<div class="ph"><img src="${p.thumb}" alt=""><button data-act="delphoto" data-i="${i}">✕</button></div>`).join('');
+  const hist = [...st.bons].sort((a, b) => b.ts - a.ts).map(b => `<div class="bon"><div class="thumbs">${(b.thumbs || []).slice(0, 3).map(t => `<img src="${t}" alt="">`).join('')}</div>
+      <div style="flex:1"><b>${esc(b.toko || 'Tanpa nama toko')}</b><br><span class="muted">${esc(b.tanggal)} · ${b.nMasuk} masuk stok / ${b.items.length} baris · ${esc(AI.PROVIDER_LABEL[b.provider] || 'manual')}</span></div>
+      <b class="num">${fmtRp(b.total)}</b></div>`).join('');
+  $('#v-belanja').innerHTML = `<h2>Foto bon belanja</h2><div class="card">
+      <div class="grid2"><label class="btn btn-p lbtn">📷 Foto bon<input type="file" accept="image/*" capture="environment" id="bonCam" hidden></label>
+        <label class="btn lbtn">🖼 Galeri<input type="file" accept="image/*" multiple id="bonGal" hidden></label></div>
+      <p class="muted">Bon panjang? Foto per bagian — hasilnya digabung.</p>
+      ${thumbs ? `<div class="phs">${thumbs}</div>` : ''}
+      <button class="btn-g" data-act="bonproc" style="width:100%;margin-top:10px" ${bon.photos.length ? '' : 'disabled'}>Baca bon (${bon.photos.length} foto)</button>
+      ${prov ? `<p class="muted">Dibaca oleh: ${esc(prov)}</p>` : '<p class="warn">Isi dulu Pengaturan → Baca foto (AI).</p>'}
+      <button data-act="bonmanual" style="width:100%">Isi bon manual (tanpa AI)</button></div>
+    <h2>Riwayat bon</h2><div class="card">${hist || '<p class="muted">Belum ada bon.</p>'}</div>`;
+}
+
+/** jalankan AI dengan layar loading + timer + tombol batal */
+async function aiWithLoading(kind, input, judul) {
+  const ctrl = new AbortController(), t0 = Date.now();
+  let status = 'Menyiapkan';
+  const m = modal(`<h3>${judul}</h3><p id="aist" style="font-size:1.1rem"></p><p class="muted">Jangan tutup aplikasi.</p>
+    <button data-x="batal" style="width:100%">Batal</button>`);
+  const tick = () => { const e = $('#aist', m); if (e) e.textContent = `Memproses di ${status}… ${Math.floor((Date.now() - t0) / 1000)} detik`; };
+  const iv = setInterval(tick, 1000); tick();
+  m.querySelector('.sheet').onclick = (e) => { if (e.target.closest('[data-x]')) ctrl.abort(); };
+  try { return await AI.runAI(st.S, kind, input, { signal: ctrl.signal, onStatus: (x) => { status = x; tick(); } }); }
+  finally { clearInterval(iv); closeModal(); }
+}
+
+async function processBon() {
+  try {
+    const res = await aiWithLoading('receipt', { images: bon.photos.map(p => p.b64) }, 'Membaca bon');
+    if (res.errors.length) toast('Pakai fallback: ' + res.errors.join(' · '), 5000);
+    openReview(res.data, res.provider);
+  } catch (e) { toast('Gagal baca bon: ' + e.message, 7000); }
+}
+
+// --- baris mapping bahan (dipakai review bon & resep) ---
+function mapRow(nama, satuan) {
+  const m = C.bestMatch(st.S, nama);
+  const row = { map: m.pilih, skor: m.skor, ingat: !!m.ingat, kategori: 'bahan', factor: 1 };
+  setFactor(row, satuan);
+  return row;
+}
+function setFactor(row, satuan) {
+  const b = bahanById(row.map);
+  row.factor = b ? C.unitFactor(st.S, satuan, b) : 1;
+}
+const mapSelect = (attr, row) => `<select ${attr}>${st.S.bahan.map(b => `<option value="${b.id}" ${row.map === b.id ? 'selected' : ''}>${esc(b.nama)} (${esc(b.satuan)})</option>`).join('')}
+  <option value="__baru" ${row.map === '__baru' ? 'selected' : ''}>➕ Bahan baru</option><option value="__abaikan" ${row.map === '__abaikan' ? 'selected' : ''}>✕ Abaikan (bukan stok)</option></select>`;
+function convHtml(attr, row, satuan) {
+  const b = bahanById(row.map);
+  if (!b || C.normUnit(satuan) === C.normUnit(b.satuan)) return '';
+  return `<div class="conv">1 ${esc(satuan || '?')} =<input ${attr} inputmode="decimal" value="${row.factor ?? ''}" placeholder="?">${esc(b.satuan)}</div>`;
+}
+const katSelect = (attr, row) => row.map === '__baru' ? `<div class="conv">Bahan baru, kategori <select ${attr}>
+  <option value="bahan" ${row.kategori !== 'kemasan' ? 'selected' : ''}>bahan</option><option value="kemasan" ${row.kategori === 'kemasan' ? 'selected' : ''}>kemasan</option></select></div>` : '';
+function newBahan(nama, satuan, harga, kategori) {
+  const b = { id: C.newId('B'), nama: nama.trim() || 'Bahan baru', satuan: C.normUnit(satuan) || 'pcs', stokAwal: 0, harga: +harga || 0, kategori };
+  st.S.bahan.push(b); return b;
+}
+function rememberUnit(satuan, bahan, factor) {
+  const f = C.normUnit(satuan);
+  if (f && f !== C.normUnit(bahan.satuan) && factor > 0) st.S.konversi[`${f}>${bahan.id}`] = factor;
+}
+
+// --- review bon ---
+function openReview(data, provider) {
+  rv = { tanggal: data.tanggal || todayKey(), toko: data.toko || '', total_bon: data.total_bon || 0, provider,
+    thumbs: bon.photos.map(p => p.thumb),
+    items: data.items.map(it => ({ ...it, ...mapRow(it.nama_di_bon, it.satuan) })) };
+  if (!rv.items.length) rv.items.push(blankBonRow());
+  renderReview();
+}
+const blankBonRow = () => ({ nama_di_bon: '', qty: 1, satuan: 'pcs', harga_satuan: 0, total: 0, tidak_jelas: false, map: '__baru', skor: 0, kategori: 'bahan', factor: 1 });
+function rowFlags(it) {
+  const f = [];
+  if (it.tidak_jelas) f.push('tidak jelas di foto — cek ulang');
+  if (it.map !== '__abaikan') {
+    if (!(it.qty > 0)) f.push('qty kosong');
+    const exp = it.qty * it.harga_satuan;
+    if (it.harga_satuan && it.total && Math.abs(exp - it.total) > Math.max(1, it.total * 0.005)) f.push(`qty × harga = ${fmtRp(exp)} ≠ total ${fmtRp(it.total)}`);
+    if (bahanById(it.map) && !(it.factor > 0)) f.push('isi konversi satuan');
+  }
+  return f;
+}
+function reviewSummary() {
+  const sum = rv.items.reduce((a, it) => a + (+it.total || 0), 0);
+  const masuk = rv.items.filter(it => it.map !== '__abaikan');
+  const sel = rv.total_bon ? sum - rv.total_bon : 0;
+  return `<div class="kv"><span>Total item</span><b class="num">${fmtRp(sum)}</b></div>
+    <div class="kv"><span>Total bon</span><b class="num">${fmtRp(rv.total_bon)}</b></div>
+    ${rv.total_bon && Math.abs(sel) >= 1 ? `<div class="warn">⚠ Selisih ${fmtRp(sel)} — cek baris yang terlewat / salah baca</div>` : ''}
+    <div class="muted">${masuk.length} baris masuk stok (${fmtRp(masuk.reduce((a, it) => a + (+it.total || 0), 0))})</div>`;
+}
+function renderReview() {
+  const rows = rv.items.map((it, i) => {
+    const fl = rowFlags(it), b = bahanById(it.map);
+    const stokIn = b && it.factor > 0 ? `→ masuk ${fmtNum(it.qty * it.factor)} ${esc(b.satuan)}` : '';
+    return `<div class="rv-row ${fl.length ? 'bad' : ''} ${it.map === '__abaikan' ? 'skip' : ''}" id="rvr${i}">
+      <div class="row"><input data-rv="${i}.nama_di_bon" value="${esc(it.nama_di_bon)}" placeholder="Nama di bon"><button class="btn-sm" data-x="del" data-i="${i}" style="flex:none">✕</button></div>
+      <div class="g4"><label>Qty<input data-rv="${i}.qty" inputmode="decimal" value="${it.qty}"></label><label>Satuan<input data-rv="${i}.satuan" value="${esc(it.satuan)}"></label>
+        <label>Harga satuan<input data-rv="${i}.harga_satuan" inputmode="numeric" value="${it.harga_satuan}"></label><label>Total<input data-rv="${i}.total" inputmode="numeric" value="${it.total}"></label></div>
+      ${mapSelect(`data-rvmap="${i}"`, it)}
+      <div class="muted" style="font-size:.78rem">${it.ingat ? 'diingat dari bon sebelumnya' : it.map !== '__baru' && it.map !== '__abaikan' ? `cocok ${Math.round(it.skor * 100)}%` : ''} ${stokIn}</div>
+      ${convHtml(`data-rv="${i}.factor"`, it, it.satuan)}${katSelect(`data-rvkat="${i}"`, it)}
+      <div class="rv-flag" id="rvf${i}">${fl.map(esc).join(' · ')}</div></div>`;
+  }).join('');
+  const m = $('#modal'), keep = m.querySelector('.sheet')?.scrollTop || 0;
+  modal(`<h3>Review bon <span class="muted">· dibaca ${esc(AI.PROVIDER_LABEL[rv.provider] || 'manual')}</span></h3>
+    ${rv.thumbs.length ? `<div class="phs">${rv.thumbs.map(t => `<div class="ph"><img src="${t}" alt=""></div>`).join('')}</div>` : ''}
+    <div class="grid2"><label class="f">Tanggal bon<input type="date" data-rvh="tanggal" value="${esc(rv.tanggal)}"></label><label class="f">Toko<input data-rvh="toko" value="${esc(rv.toko)}"></label></div>
+    <label class="f">Total bon (Rp)<input data-rvh="total_bon" inputmode="numeric" value="${rv.total_bon}"></label>
+    ${rows}<button class="btn-sm" data-x="add" style="width:100%">+ Baris</button>
+    <div class="rv-foot"><div id="rvsum">${reviewSummary()}</div>
+      <div class="row" style="margin-top:8px"><button data-x="batal">Batal</button><button class="btn-g" data-x="simpan" style="flex:2">Simpan ke Stok</button></div></div>`, true);
+  const sh = m.querySelector('.sheet'); sh.scrollTop = keep;
+  sh.oninput = (e) => {
+    const el = e.target;
+    if (el.dataset.rvh) { rv[el.dataset.rvh] = el.dataset.rvh === 'total_bon' ? parseNum(el.value) : el.value; }
+    else if (el.dataset.rv) {
+      const [i, k] = el.dataset.rv.split('.'), it = rv.items[+i];
+      it[k] = ['nama_di_bon', 'satuan'].includes(k) ? el.value : parseNum(el.value);
+      if (k === 'satuan') setFactor(it, it.satuan);
+      const f = rowFlags(it); $(`#rvf${i}`).textContent = f.join(' · '); $(`#rvr${i}`).classList.toggle('bad', f.length > 0);
+    } else return;
+    $('#rvsum').innerHTML = reviewSummary();
+  };
+  sh.onchange = (e) => {
+    const el = e.target;
+    if (el.dataset.rvmap) { const it = rv.items[+el.dataset.rvmap]; it.map = el.value; it.ingat = false; it.skor = 1; setFactor(it, it.satuan); renderReview(); }
+    if (el.dataset.rvkat) rv.items[+el.dataset.rvkat].kategori = el.value;
+    if (el.dataset.rv?.endsWith('.satuan')) renderReview();
+  };
+  sh.onclick = async (e) => {
+    const x = e.target.closest('[data-x]')?.dataset.x; if (!x) return;
+    if (x === 'batal') { if (await confirmBox('Buang hasil baca bon ini?', 'Buang')) { rv = null; } else renderReview(); return; }
+    if (x === 'del') { rv.items.splice(+e.target.closest('[data-x]').dataset.i, 1); return renderReview(); }
+    if (x === 'add') { rv.items.push(blankBonRow()); return renderReview(); }
+    if (x === 'simpan') return saveReview();
+  };
+}
+async function saveReview() {
+  const bad = rv.items.findIndex(it => it.map !== '__abaikan' && (!(it.qty > 0) || (bahanById(it.map) && !(it.factor > 0)) || (it.map === '__baru' && !it.nama_di_bon.trim())));
+  if (bad >= 0) { $(`#rvr${bad}`)?.scrollIntoView({ block: 'center' }); return toast(`Baris ${bad + 1}: lengkapi qty / nama / konversi satuan`, 3500); }
+  const S = st.S, now = Date.now(), bonId = C.newId('BON'), rows = [];
+  rv.items.forEach((it, k) => {
+    const key = C.normName(it.nama_di_bon);
+    if (it.map === '__abaikan') { if (key) S.bonMap[key] = '__abaikan'; return; }
+    let b = bahanById(it.map), factor = it.factor;
+    if (it.map === '__baru') { b = newBahan(it.nama_di_bon, it.satuan, it.total && it.qty ? it.total / it.qty : it.harga_satuan, it.kategori); factor = 1; }
+    else rememberUnit(it.satuan, b, factor);
+    if (key) S.bonMap[key] = b.id;
+    const qty = it.qty * factor, total = +it.total || it.qty * it.harga_satuan;
+    rows.push({ id: C.newId('P'), ts: now + k, tanggal: rv.tanggal || todayKey(), toko: rv.toko, namaDiBon: it.nama_di_bon,
+      bahanId: b.id, qty, satuan: b.satuan, hargaSatuan: qty ? total / qty : 0, total, bonId });
+  });
+  for (const p of rows) { await DB.put('purchases', p); st.purchases.push(p); }
+  const rec = { id: bonId, ts: now, tanggal: rv.tanggal, toko: rv.toko, total: rv.total_bon || rv.items.reduce((a, it) => a + (+it.total || 0), 0),
+    nMasuk: rows.length, provider: rv.provider, thumbs: rv.thumbs, items: rv.items.map(({ nama_di_bon, qty, satuan, harga_satuan, total, map, factor }) => ({ nama_di_bon, qty, satuan, harga_satuan, total, map, factor })) };
+  await DB.put('bons', rec); st.bons.push(rec);
+  await saveS(); rv = null; bon.photos = []; closeModal(); refresh();
+  toast(`Stok bertambah dari ${rows.length} baris bon`, 3000);
+}
+
+// --- resep dari foto / teks ---
+function recipeInput(i) {
+  if (i !== undefined && rs.i !== i) { rs.i = i; rs.photos = []; rs.text = ''; rs.porsi = 1; }
+  const menu = st.S.menu[rs.i];
+  const m = modal(`<h3>Resep ${esc(menu.nama)} dari foto / teks</h3>
+    <label class="f">Resep ini untuk berapa porsi?<input id="rcPorsi" inputmode="numeric" value="${rs.porsi}"></label>
+    <label class="f">Tulis resep (satu bahan per baris)<textarea id="rcText" rows="7" placeholder="Daging giling 700 g&#10;Lasagna sheet 50 lembar&#10;Mozzarella 300 g">${esc(rs.text)}</textarea></label>
+    <div class="grid2"><label class="btn lbtn">📷 Foto resep<input type="file" accept="image/*" capture="environment" id="rcCam" hidden></label>
+      <label class="btn lbtn">🖼 Galeri<input type="file" accept="image/*" multiple id="rcGal" hidden></label></div>
+    <div class="phs" id="rcPh">${rs.photos.map(p => `<div class="ph"><img src="${p.thumb}" alt=""></div>`).join('')}</div>
+    <div class="grid2" style="margin-top:10px"><button class="btn-p" data-x="ai">Baca dengan AI</button><button data-x="local">Baca teks (tanpa AI)</button></div>
+    <button data-x="batal" style="width:100%;margin-top:8px">Batal</button>`);
+  m.querySelector('.sheet').onclick = async (e) => {
+    const x = e.target.closest('[data-x]')?.dataset.x; if (!x) return;
+    rs.text = $('#rcText').value; rs.porsi = Math.max(1, parseNum($('#rcPorsi').value) || 1);
+    if (x === 'batal') { rs.photos = []; return closeModal(); }
+    if (x === 'local') {
+      if (!rs.text.trim()) return toast('Tulis resepnya dulu');
+      return openRecipeReview(C.parseRecipeText(rs.text), 'manual');
+    }
+    if (!rs.text.trim() && !rs.photos.length) return toast('Foto atau tulis resepnya dulu');
+    try {
+      const res = await aiWithLoading('recipe', { images: rs.photos.map(p => p.b64), text: rs.text }, 'Membaca resep');
+      openRecipeReview(res.data, res.provider);
+    } catch (err) { toast('Gagal baca resep: ' + err.message, 7000); recipeInput(); }
+  };
+}
+function openRecipeReview(data, provider) {
+  rs.rv = { porsi: data.porsi > 0 ? data.porsi : rs.porsi, provider, ganti: true,
+    items: data.items.map(it => { const r = { ...it, ...mapRow(it.nama, it.satuan) }; if (!(it.qty > 0)) r.map = '__abaikan'; return r; }) };
+  renderRecipeReview();
+}
+function renderRecipeReview() {
+  const R = rs.rv, menu = st.S.menu[rs.i];
+  const rows = R.items.map((it, i) => {
+    const b = bahanById(it.map), per = b && it.factor > 0 ? `= ${fmtNum(it.qty * it.factor / R.porsi, 3)} ${esc(b.satuan)}/porsi`
+      : it.map === '__baru' ? `= ${fmtNum(it.qty / R.porsi, 3)} ${esc(C.normUnit(it.satuan) || 'pcs')}/porsi` : '';
+    const warn = it.map !== '__abaikan' && (!(it.qty > 0) || (b && !(it.factor > 0)));
+    return `<div class="rv-row ${warn || it.tidak_jelas ? 'bad' : ''} ${it.map === '__abaikan' ? 'skip' : ''}">
+      <div class="row"><input data-rr="${i}.nama" value="${esc(it.nama)}"><button class="btn-sm" data-x="del" data-i="${i}" style="flex:none">✕</button></div>
+      <div class="g4" style="grid-template-columns:1fr 1fr"><label>Qty (total resep)<input data-rr="${i}.qty" inputmode="decimal" value="${it.qty}"></label><label>Satuan<input data-rr="${i}.satuan" value="${esc(it.satuan)}"></label></div>
+      ${mapSelect(`data-rrmap="${i}"`, it)}${convHtml(`data-rr="${i}.factor"`, it, it.satuan)}${katSelect(`data-rrkat="${i}"`, it)}
+      <div class="muted" style="font-size:.8rem">${per}${it.tidak_jelas ? ' · ⚠ tidak jelas' : ''}</div></div>`;
+  }).join('');
+  const m = $('#modal'), keep = m.querySelector('.sheet')?.scrollTop || 0;
+  modal(`<h3>Review resep ${esc(menu.nama)} <span class="muted">· ${esc(AI.PROVIDER_LABEL[R.provider] || 'teks')}</span></h3>
+    <label class="f">Resep ini untuk berapa porsi?<input data-rrh="porsi" inputmode="numeric" value="${R.porsi}"></label>
+    ${rows}<button class="btn-sm" data-x="add" style="width:100%">+ Bahan</button>
+    <label class="chk"><input type="checkbox" id="rrGanti" ${R.ganti ? 'checked' : ''}><span>Ganti bahan resep lama (kemasan tetap). Kalau tidak dicentang: hanya tambah / perbarui bahan yang sama</span></label>
+    <p class="muted">Bahan "Abaikan" tidak dilacak stok (masukkan biayanya ke bumbu flat).</p>
+    <div class="rv-foot"><div class="row"><button data-x="batal">Batal</button><button class="btn-g" data-x="simpan" style="flex:2">Simpan resep</button></div></div>`, true);
+  const sh = m.querySelector('.sheet'); sh.scrollTop = keep;
+  sh.onchange = (e) => {
+    const el = e.target;
+    if (el.id === 'rrGanti') { R.ganti = el.checked; return; }
+    if (el.dataset.rrh) R.porsi = Math.max(1, parseNum(el.value) || 1);
+    else if (el.dataset.rrmap) { const it = R.items[+el.dataset.rrmap]; it.map = el.value; setFactor(it, it.satuan); }
+    else if (el.dataset.rrkat) { R.items[+el.dataset.rrkat].kategori = el.value; return; }
+    else if (el.dataset.rr) { const [i, k] = el.dataset.rr.split('.'), it = R.items[+i]; it[k] = ['nama', 'satuan'].includes(k) ? el.value : parseNum(el.value); if (k === 'satuan') setFactor(it, it.satuan); }
+    else return;
+    renderRecipeReview();
+  };
+  sh.onclick = async (e) => {
+    const x = e.target.closest('[data-x]')?.dataset.x; if (!x) return;
+    if (x === 'batal') return recipeInput();
+    if (x === 'del') { R.items.splice(+e.target.closest('[data-x]').dataset.i, 1); return renderRecipeReview(); }
+    if (x === 'add') { R.items.push({ nama: '', qty: 0, satuan: 'g', tidak_jelas: false, map: '__baru', skor: 0, kategori: 'bahan', factor: 1 }); return renderRecipeReview(); }
+    if (x === 'simpan') return saveRecipe();
+  };
+}
+async function saveRecipe() {
+  const R = rs.rv, menu = st.S.menu[rs.i];
+  const bad = R.items.findIndex(it => it.map !== '__abaikan' && (!(it.qty > 0) || (bahanById(it.map) && !(it.factor > 0)) || !it.nama.trim()));
+  if (bad >= 0) return toast(`Bahan ${bad + 1}: lengkapi qty / nama / konversi satuan`, 3500);
+  // ganti: bahan lama diganti, kemasan (tray, sfork, …) tetap kecuali ada di resep baru
+  const resep = menu.resep.filter(r => !R.ganti || bahanById(r.bahanId)?.kategori === 'kemasan').map(r => ({ ...r })), baru = [], added = new Set();
+  for (const it of R.items) {
+    if (it.map === '__abaikan') continue;
+    let b = bahanById(it.map), factor = it.factor;
+    if (it.map === '__baru') { b = newBahan(it.nama, it.satuan, 0, it.kategori); factor = 1; baru.push(b.nama); }
+    else rememberUnit(it.satuan, b, factor);
+    st.S.bonMap[C.normName(it.nama)] = b.id;
+    const qty = Math.round(it.qty * factor / R.porsi * 10000) / 10000;
+    const ex = resep.find(r => r.bahanId === b.id);
+    if (ex) ex.qty = added.has(b.id) ? ex.qty + qty : qty; else resep.push({ bahanId: b.id, qty });
+    added.add(b.id);
+  }
+  menu.resep = resep;
+  await saveS(); closeModal(); rs.photos = []; rs.rv = null; rs.text = '';
+  refresh();
+  toast(`Resep ${menu.nama} disimpan (${resep.length} bahan)${baru.length ? ` · isi stok awal & harga untuk: ${baru.join(', ')}` : ''}`, baru.length ? 7000 : 3000);
+}
+
+async function testOllama() {
+  const out = $('#ollamaRes'); out.textContent = 'Menghubungi…';
+  try {
+    const models = await AI.ollamaTags(st.S.ai), want = st.S.ai.ollamaModel;
+    const ada = models.some(n => n === want || n === want + ':latest');
+    out.innerHTML = ada ? `✓ Terhubung · model <b>${esc(want)}</b> tersedia` :
+      `<span class="red">⚠ Terhubung, tapi model ${esc(want)} belum ada. Jalankan di PC: <b>ollama pull ${esc(want)}</b></span><br>Tersedia: ${esc(models.join(', ') || '-')}`;
+  } catch (e) { out.innerHTML = `<span class="red">✗ ${esc(e.name === 'TimeoutError' ? 'Waktu habis' : e.message)}</span> — cek Tailscale, URL, dan OLLAMA_ORIGINS (lihat README).`; }
+}
+async function testWorker() {
+  const out = $('#workerRes'); out.textContent = 'Menghubungi…';
+  try { const r = await AI.workerCheck(st.S.ai); out.innerHTML = `✓ Worker OK · model ${esc(r.model)}`; }
+  catch (e) { out.innerHTML = `<span class="red">✗ ${esc(e.message)}</span>`; }
+}
+
 // ---------- PENGATURAN ----------
 function inp(path, val, type = 'text', label = '', extra = '') {
   return `<label class="f">${label}<input data-k="${path}" data-t="${type === 'number' ? 'num' : 'text'}" ${type === 'number' ? 'inputmode="decimal"' : ''}
@@ -324,7 +610,8 @@ function renderAtur() {
       ${m.resep.map((r, j) => `<div class="resep-row"><select data-k="menu.${i}.resep.${j}.bahanId" data-t="text">${bahanOpts(r.bahanId)}</select>
         <input data-k="menu.${i}.resep.${j}.qty" data-t="num" inputmode="decimal" value="${r.qty}">
         <button class="btn-sm" data-act="delresep" data-i="${i}" data-j="${j}">✕</button></div>`).join('')}
-      <button class="btn-sm" data-act="addresep" data-i="${i}">+ Bahan resep</button>
+      <div class="grid2"><button class="btn-sm" data-act="addresep" data-i="${i}">+ Bahan resep</button>
+        <button class="btn-sm" data-act="resepai" data-i="${i}">📷 Resep dari foto / teks</button></div>
     </details>`).join('');
   const bahan = S.bahan.map((b, i) => `<details class="card"><summary>${esc(b.nama)} · ${fmtNum(b.stokAwal)} ${esc(b.satuan)} · ${fmtRp(b.harga)}</summary>
       <div class="bahan-ed"><div class="full">${inp(`bahan.${i}.nama`, b.nama, 'text', 'Nama')}</div>
@@ -374,6 +661,18 @@ function renderAtur() {
         ${P.logo ? '<button data-act="dellogo">Hapus logo</button>' : ''}</div>
       <p class="muted">RawBT: untuk printer Bluetooth Classic (non-BLE). Install <a href="${PR.RAWBT_PLAY}" target="_blank" rel="noopener">RawBT di Play Store</a>,
         pair printer di Bluetooth Android, pilih printer di RawBT, lalu pilih jalur RawBT di sini.</p></div>
+    <h2>Baca foto (AI)</h2><div class="card">
+      ${sel('ai.provider', S.ai.provider, { ollama: 'Ollama di PC (utama)', worker: 'Claude via Worker (utama)' }, 'Provider utama')}
+      ${chk('ai.autoFallback', S.ai.autoFallback, 'Fallback otomatis ke provider lain kalau gagal')}
+      <h3>Ollama di PC (lewat Tailscale)</h3>
+      ${inp('ai.ollamaUrl', S.ai.ollamaUrl, 'url', 'Base URL (mis. https://nama-pc.tailXXXX.ts.net)', 'placeholder="https://…" autocomplete="off"')}
+      <div class="grid2">${inp('ai.ollamaModel', S.ai.ollamaModel, 'text', 'Model')}${inp('ai.timeout', S.ai.timeout, 'number', 'Timeout (detik)')}</div>
+      <button data-act="tesollama" style="width:100%">Tes koneksi Ollama</button><p class="muted" id="ollamaRes"></p>
+      <h3>Claude via Cloudflare Worker</h3>
+      ${inp('ai.workerUrl', S.ai.workerUrl, 'url', 'URL Worker', 'placeholder="https://….workers.dev" autocomplete="off"')}
+      ${inp('ai.pin', S.ai.pin, 'password', 'PIN Worker', 'autocomplete="off"')}
+      <button data-act="tesworker" style="width:100%">Tes Worker</button><p class="muted" id="workerRes"></p>
+      <p class="muted">URL & PIN hanya tersimpan di HP ini; PIN tidak ikut file Export JSON.</p></div>
     <h2>QRIS statis</h2><div class="card">${S.qris ? `<img src="${S.qris}" style="max-width:220px;display:block;margin:0 auto 8px">` : '<p class="muted">Belum ada gambar.</p>'}
       <label class="btn" style="display:flex;align-items:center;justify-content:center">Upload gambar QRIS<input type="file" accept="image/*" id="qrisFile" hidden></label>
       ${S.qris ? '<button class="btn-sm" data-act="delqris" style="margin-top:8px">Hapus gambar</button>' : ''}</div>
@@ -449,7 +748,9 @@ async function importJSON(file) {
   try { data = JSON.parse(await file.text()); } catch { return toast('File JSON tidak valid'); }
   if (data.app !== 'pos-bazaar' || !data.settings || !Array.isArray(data.tx)) return toast('Bukan file backup POS Bazaar');
   if (!await confirmBox(`Import backup (${data.tx.length} transaksi, ${data.purchases?.length || 0} stok masuk, ${esc(data.exportedAt || '')})?<br><b>Data di HP ini akan diganti.</b>`, 'Import')) return;
+  data.settings.ai = { ...data.settings.ai, pin: st.S.ai?.pin || '' }; // PIN tidak ikut file backup
   await DB.setKV('settings', data.settings); await DB.replaceAll('tx', data.tx); await DB.replaceAll('purchases', data.purchases || []);
+  await DB.replaceAll('bons', data.bons || []);
   await load(); refresh(); toast('Backup berhasil di-import');
 }
 
@@ -461,7 +762,7 @@ async function resetAll() {
     const x = e.target.closest('[data-x]')?.dataset.x; if (!x) return;
     if (x === 'batal') return closeModal();
     if ($('#rs', m).value.trim() !== 'RESET') return toast('Ketik RESET (huruf besar)');
-    await DB.clear('tx'); await DB.clear('purchases'); await DB.setKV('settings', C.seedSettings());
+    await DB.clear('tx'); await DB.clear('purchases'); await DB.clear('bons'); await DB.setKV('settings', C.seedSettings());
     closeModal(); st.cart = {}; await load(); refresh(); toast('Data direset');
   };
 }
@@ -487,6 +788,12 @@ document.addEventListener('click', async (e) => {
       case 'pay': return b.dataset.m === 'qris' ? payQris() : payTunai();
       case 'void': return voidTx(id);
       case 'reprint': return doPrint(st.txs.find(t => t.id === id));
+      case 'delphoto': bon.photos.splice(i, 1); return renderBelanja();
+      case 'bonproc': return processBon();
+      case 'bonmanual': bon.photos = []; return openReview({ tanggal: '', toko: '', total_bon: 0, items: [] }, 'manual');
+      case 'resepai': return recipeInput(i);
+      case 'tesollama': return testOllama();
+      case 'tesworker': return testWorker();
       case 'blepick': { const n = await PR.bleChoose(); toast('Terhubung: ' + n); return renderAtur(); }
       case 'testprint': await PR.printTest(st.S); return toast('Tes print terkirim');
       case 'preview': return previewModal();
@@ -496,7 +803,7 @@ document.addEventListener('click', async (e) => {
       case 'addstock': return addStockModal(id);
       case 'xlsx': b.disabled = true; toast('Membuat Excel…'); await exportExcel(st.S, st.txs, st.purchases); b.disabled = false; return;
       case 'csv': return exportCSV(st.txs);
-      case 'json': return exportJSON(st.S, st.txs, st.purchases);
+      case 'json': return exportJSON(st.S, st.txs, st.purchases, st.bons);
       case 'reset': return resetAll();
       case 'delqris': st.S.qris = ''; await saveS(); return renderAtur();
       case 'addresep': return rerenderAturKeepOpen(() => { st.S.menu[i].resep.push({ bahanId: st.S.bahan[0].id, qty: 1 }); });
@@ -536,6 +843,13 @@ document.addEventListener('change', async (e) => {
     try { st.S.printer.logo = await fileToDataURL(el.files[0], 384); await saveS(); renderAtur(); toast('Logo tersimpan'); }
     catch (err) { toast(err.message); }
   }
+  if (['bonCam', 'bonGal', 'rcCam', 'rcGal'].includes(el.id) && el.files.length) {
+    const isBon = el.id.startsWith('bon'), target = isBon ? bon.photos : rs.photos;
+    for (const f of el.files) { try { target.push(await AI.compressImage(f)); } catch (err) { toast(err.message); } }
+    el.value = '';
+    if (isBon) renderBelanja(); else $('#rcPh').innerHTML = rs.photos.map(p => `<div class="ph"><img src="${p.thumb}" alt=""></div>`).join('');
+    return;
+  }
   if (el.id === 'importFile' && el.files[0]) { await importJSON(el.files[0]); el.value = ''; }
 });
 
@@ -547,7 +861,7 @@ async function load() {
   st.S = await DB.getKV('settings');
   if (!st.S) st.S = C.seedSettings();
   C.withDefaults(st.S); await saveS();
-  st.txs = await DB.all('tx'); st.purchases = await DB.all('purchases');
+  st.txs = await DB.all('tx'); st.purchases = await DB.all('purchases'); st.bons = await DB.all('bons');
   const d = C.dayIndex(todayKey(), st.S.tanggalMulai);
   st.filter = d >= 1 && d <= st.S.jumlahHari ? String(d) : 'all';
 }
