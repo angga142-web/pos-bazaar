@@ -1,0 +1,159 @@
+// Export Excel (ExcelJS, rumus SUMIFS), CSV, JSON + Web Share
+import { computeStock, report, balance, stampStr, dateKey, dayIndex, opsTotal } from './core.js';
+
+const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const RP = '"Rp"#,##0;-"Rp"#,##0';
+
+let excelLoading;
+function loadExcelJS() {
+  if (window.ExcelJS) return Promise.resolve();
+  excelLoading ??= new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = './vendor/exceljs-4.4.0.min.js';
+    s.onload = res; s.onerror = () => { excelLoading = null; rej(new Error('Gagal memuat ExcelJS')); };
+    document.head.append(s);
+  });
+  return excelLoading;
+}
+
+/** Kirim file lewat Web Share (WA/Drive) atau fallback download */
+export async function shareOrDownload(blob, name) {
+  const file = new File([blob], name, { type: blob.type });
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: name }); return 'share'; }
+    catch (e) { if (e.name === 'AbortError') return 'batal'; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  return 'download';
+}
+
+const itemStr = (t) => t.items.map(i => `${i.qty}x ${i.nama}`).join(', ');
+
+function sheet(wb, name, headers, widths) {
+  const ws = wb.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 1 }] });
+  ws.addRow(headers).font = { bold: true };
+  ws.columns.forEach((c, i) => { c.width = widths[i] || 14; });
+  return ws;
+}
+const F = (formula, result) => ({ formula, result });
+
+export async function buildWorkbook(S, txs, purchases) {
+  await loadExcelJS();
+  const wb = new window.ExcelJS.Workbook();
+  wb.creator = 'POS Bazaar'; wb.created = new Date();
+  const stock = computeStock(S, txs, purchases);
+  const nameOf = Object.fromEntries(S.bahan.map(b => [b.id, b.nama]));
+  const sorted = [...txs].sort((a, b) => a.ts - b.ts);
+
+  // 1. Bahan (diisi rumus setelah tab lain ada)
+  const wsB = sheet(wb, 'Bahan', ['Nama', 'Satuan', 'Stok awal', 'Masuk', 'Terpakai', 'Sisa', 'Harga rata-rata', 'Nilai sisa', 'Harga awal', 'Kategori'],
+    [26, 9, 11, 11, 11, 11, 15, 15, 12, 11]);
+  // 2. Pembelian
+  const wsP = sheet(wb, 'Pembelian', ['Tanggal bon', 'Toko', 'Nama di bon', 'Bahan', 'Qty', 'Satuan', 'Harga satuan', 'Total', 'ID bon'],
+    [12, 16, 24, 26, 10, 9, 14, 14, 16]);
+  for (const p of [...purchases].sort((a, b) => a.ts - b.ts)) {
+    if (!nameOf[p.bahanId]) continue;
+    wsP.addRow([p.tanggal, p.toko || '', p.namaDiBon || '', nameOf[p.bahanId], +p.qty, p.satuan || '', +p.hargaSatuan, +p.total, p.bonId || p.id]);
+  }
+  // 3. Penjualan
+  const wsJ = sheet(wb, 'Penjualan', ['Timestamp', 'ID', 'Item', 'Total', 'Metode', 'HPP', 'Status', 'Tanggal'],
+    [20, 16, 36, 13, 9, 13, 8, 12]);
+  for (const t of sorted) wsJ.addRow([stampStr(t.ts), t.id, itemStr(t), t.total, t.metode.toUpperCase(), t.hpp, t.status, t.tanggal]);
+  // 4. Pemakaian (void: baris negatif tambahan)
+  const wsU = sheet(wb, 'Pemakaian', ['ID transaksi', 'Bahan', 'Qty', 'Nilai'], [16, 26, 11, 14]);
+  for (const t of sorted) {
+    for (const u of t.usage) if (nameOf[u.bahanId]) wsU.addRow([t.id, nameOf[u.bahanId], u.qty, u.nilai]);
+    if (t.status === 'void') for (const u of t.usage) if (nameOf[u.bahanId]) wsU.addRow([t.id + ' (void)', nameOf[u.bahanId], -u.qty, -u.nilai]);
+  }
+  // Bahan rows
+  S.bahan.forEach((b, i) => {
+    const r = i + 2, s = stock[b.id];
+    wsB.addRow([b.nama, b.satuan, +b.stokAwal,
+      F(`SUMIFS(Pembelian!$E:$E,Pembelian!$D:$D,A${r})`, s.masuk),
+      F(`SUMIFS(Pemakaian!$C:$C,Pemakaian!$B:$B,A${r})`, s.terpakai),
+      F(`C${r}+D${r}-E${r}`, s.sisa),
+      F(`IF(F${r}>0,H${r}/F${r},I${r})`, s.sisa > 1e-9 ? s.avg : +b.harga),
+      F(`C${r}*I${r}+SUMIFS(Pembelian!$H:$H,Pembelian!$D:$D,A${r})-SUMIFS(Pemakaian!$D:$D,Pemakaian!$B:$B,A${r})`, s.nilai),
+      +b.harga, b.kategori]);
+  });
+  const nB = S.bahan.length + 1;
+
+  // 5. Rekap Harian
+  const wsR = sheet(wb, 'Rekap Harian', ['Tanggal', 'Omzet', 'HPP', 'Laba kotor', 'QRIS', 'Tunai', 'Biaya operasional', 'Biaya booth', 'Laba bersih'],
+    [12, 14, 14, 14, 14, 14, 16, 13, 14]);
+  const dates = new Set();
+  for (let d = 0; d < S.jumlahHari; d++) dates.add(dateKey(Date.parse(S.tanggalMulai + 'T12:00:00+07:00') + d * 86400000));
+  txs.forEach(t => dates.add(t.tanggal));
+  const opsDay = opsTotal(S) / (S.jumlahHari || 1);
+  const dayList = [...dates].sort();
+  dayList.forEach((dk, i) => {
+    const r = i + 2, d = dayIndex(dk, S.tanggalMulai);
+    const inEvent = d >= 1 && d <= S.jumlahHari;
+    const rep = report(S, txs.filter(t => t.tanggal === dk), 'all');
+    const k = (col, extra = '') => `SUMIFS(Penjualan!$${col}:$${col},Penjualan!$H:$H,$A${r},Penjualan!$G:$G,"ok"${extra})`;
+    const ops = inEvent ? opsDay : 0;
+    wsR.addRow([dk, F(k('D'), rep.omzet), F(k('F'), rep.hpp), F(`B${r}-C${r}`, rep.labaKotor),
+      F(k('D', ',Penjualan!$E:$E,"QRIS"'), rep.qris), F(k('D', ',Penjualan!$E:$E,"TUNAI"'), rep.tunai), ops, 0,
+      F(`D${r}-G${r}-H${r}`, rep.labaKotor - ops)]);
+  });
+  const last = dayList.length + 1, tr = last + 1;
+  const tot = wsR.addRow(['TOTAL', ...'BCDEFGHI'.split('').map(c => F(`SUM(${c}2:${c}${last})`, undefined))]);
+  tot.font = { bold: true };
+
+  // 6. Neraca
+  const nr = balance(S, txs, purchases);
+  const wsN = sheet(wb, 'Neraca', ['Pos', 'Nilai'], [42, 16]);
+  const add = (label, v, bold) => { const row = wsN.addRow([label, v]); if (bold) row.font = { bold: true }; return row.number; };
+  add('NERACA AWAL', null, true);
+  const rKas = add('Kas operasional', nr.awal.kasOps);
+  const rKem = add('Persediaan kemasan', F(`SUMPRODUCT((Bahan!J2:J${nB}="kemasan")*Bahan!C2:C${nB}*Bahan!I2:I${nB})`, nr.awal.persKemasan));
+  const rBah = add('Persediaan bahan', F(`SUMPRODUCT((Bahan!J2:J${nB}<>"kemasan")*Bahan!C2:C${nB}*Bahan!I2:I${nB})`, nr.awal.persBahan));
+  const rModal = add('Modal', F(`B${rKas}+B${rKem}+B${rBah}`, nr.awal.modal), true);
+  add('', null);
+  add('NERACA AKHIR — Aset', null, true);
+  const rBumbu = add('  (info) Bumbu flat terpakai', nr.akhir.bumbu);
+  const rKasAk = add('Kas operasional (− biaya, − belanja, − bumbu)',
+    F(`B${rKas}-'Rekap Harian'!G${tr}-'Rekap Harian'!H${tr}-SUM(Pembelian!H:H)-B${rBumbu}`, nr.akhir.kasOps));
+  const rJual = add('Kas penjualan', F(`'Rekap Harian'!B${tr}`, nr.akhir.kasPenjualan));
+  const rPers = add('Nilai sisa persediaan', F(`SUM(Bahan!H2:H${nB})`, nr.akhir.persediaan));
+  const rDep = add('Deposit booth', 0);
+  const rAset = add('Total aset', F(`B${rKasAk}+B${rJual}+B${rPers}+B${rDep}`, nr.akhir.totalAset), true);
+  add('NERACA AKHIR — Kewajiban & Modal', null, true);
+  const rBH = add('Bagi hasil terutang', 0);
+  const rM2 = add('Modal', F(`B${rModal}`, nr.akhir.modal));
+  const rLaba = add('Laba bersih', F(`'Rekap Harian'!I${tr}`, nr.akhir.laba));
+  const rPas = add('Total kewajiban + modal', F(`B${rBH}+B${rM2}+B${rLaba}`, nr.akhir.totalPasiva), true);
+  add('Cek', F(`IF(ABS(B${rAset}-B${rPas})<1,"SEIMBANG","TIDAK SEIMBANG")`, nr.seimbang ? 'SEIMBANG' : 'TIDAK SEIMBANG'), true);
+
+  // Format Rupiah
+  const fmt = (ws, cols) => cols.forEach(c => { ws.getColumn(c).numFmt = RP; });
+  fmt(wsB, [7, 8, 9]); fmt(wsP, [7, 8]); fmt(wsJ, [4, 6]); fmt(wsU, [4]); fmt(wsR, [2, 3, 4, 5, 6, 7, 8, 9]); fmt(wsN, [2]);
+  wsB.getColumn(7).numFmt = '"Rp"#,##0.00';
+  [3, 4, 5, 6].forEach(c => { wsB.getColumn(c).numFmt = '#,##0.##'; });
+  wsU.getColumn(3).numFmt = '#,##0.##';
+  return wb;
+}
+
+export async function exportExcel(S, txs, purchases) {
+  const wb = await buildWorkbook(S, txs, purchases);
+  const buf = await wb.xlsx.writeBuffer();
+  return shareOrDownload(new Blob([buf], { type: XLSX_TYPE }), `Bazaar_${dateKey()}.xlsx`);
+}
+
+export function exportCSV(txs) {
+  const esc = (v) => /[",\n;]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v;
+  const rows = [['timestamp', 'id', 'item', 'total', 'metode', 'hpp', 'status']];
+  for (const t of [...txs].sort((a, b) => a.ts - b.ts)) rows.push([stampStr(t.ts), t.id, itemStr(t), t.total, t.metode, Math.round(t.hpp), t.status]);
+  const blob = new Blob(['﻿' + rows.map(r => r.map(esc).join(',')).join('\r\n')], { type: 'text/csv' });
+  return shareOrDownload(blob, `Transaksi_${dateKey()}.csv`);
+}
+
+export function exportJSON(S, txs, purchases) {
+  const data = { app: 'pos-bazaar', version: 1, exportedAt: new Date().toISOString(), settings: S, tx: txs, purchases };
+  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  const stamp = stampStr(Date.now()).replace(/[: ]/g, '').slice(0, 13);
+  return shareOrDownload(blob, `Backup_POS_${stamp}.json`);
+}

@@ -1,0 +1,5 @@
+node_modules/
+*.xlsx
+*.json.bak
+Backup_POS_*.json
+.DS_Store
