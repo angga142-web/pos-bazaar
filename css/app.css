@@ -220,3 +220,6 @@ details.tday > summary { cursor: pointer; padding: 4px 0; }
 #bgjob button { flex: none; min-height: 36px; padding: 4px 12px; font-size: .85rem; }
 /* Laporan: analisis per menu */
 .am .amr { padding: 6px 0; border-bottom: 1px dashed var(--line); } .am .amr small { font-weight: 400; font-size: .78rem; }
+/* foto bon fullscreen */
+.bon .thumbs[data-act] { cursor: zoom-in; }
+.fviewer { display: flex; flex-direction: column; gap: 8px; } .fviewer img { width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line); background: #fafafa; }

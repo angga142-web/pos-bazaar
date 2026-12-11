@@ -505,7 +505,7 @@ function aiLabel() {
 function renderBelanja() {
   const prov = aiLabel();
   const thumbs = bon.photos.map((p, i) => `<div class="ph"><img src="${p.thumb}" alt=""><button data-act="delphoto" data-i="${i}">✕</button></div>`).join('');
-  const hist = [...st.bons].sort((a, b) => b.ts - a.ts).map(b => `<div class="bon"><div class="thumbs">${(b.thumbs || []).slice(0, 3).map(t => `<img src="${t}" alt="">`).join('')}</div>
+  const hist = [...st.bons].sort((a, b) => b.ts - a.ts).map(b => `<div class="bon"><div class="thumbs" ${(b.thumbs || []).length ? `data-act="bonfoto" data-id="${b.id}" role="button" aria-label="Lihat foto bon"` : ''}>${(b.thumbs || []).slice(0, 3).map(t => `<img src="${t}" alt="">`).join('')}</div>
       <div style="flex:1"><b>${esc(b.toko || 'Tanpa nama toko')}</b><br><span class="muted">${esc(b.tanggal)} · ${b.nMasuk} masuk stok / ${b.items.length} baris · ${esc(AI.PROVIDER_LABEL[b.provider] || 'manual')}${b.sumberDana ? ` · dana: ${esc(b.sumberDana)}` : ''}</span>
         <br><button class="btn-sm" data-act="bonsd" data-id="${b.id}" style="margin-top:4px;${b.sumberDana ? '' : 'color:var(--red)'}">${b.sumberDana ? '✎ Ubah sumber dana' : '⚠ Isi sumber dana'}</button></div>
       <b class="num">${fmtRp(b.total)}</b></div>`).join('');
@@ -567,6 +567,7 @@ async function runBg(jobs) {
         if (bg.ctrl.signal.aborted) break;
         item = { prep: await prepareReview({ tanggal: '', toko: '', total_bon: 0, items: [] }, 'manual', thumbs, e.message) };
       }
+      item.prep.fotos = ph.map(p => p.dataURL); // foto ukuran penuh disimpan bersama bon (lihat fullscreen / download)
       bg.ready.push(item); bg.total++; bg.done++; renderBg();
     }
   } finally {
@@ -659,6 +660,23 @@ function rememberUnit(satuan, bahan, factor) {
   if (f && f !== C.normUnit(bahan.satuan) && factor > 0) st.S.konversi[`${f}>${bahan.id}`] = factor;
 }
 
+/** foto bon fullscreen + download (bon lama hanya punya thumbnail kecil) */
+function bonFotoViewer(id) {
+  const b = st.bons.find(x => x.id === id), full = (b.fotos || []).length > 0, list = full ? b.fotos : b.thumbs || [];
+  const nama = (k) => `Bon_${(b.toko || 'tanpa-nama').replace(/[^\w-]+/g, '_').slice(0, 30)}_${b.tanggal || ''}${list.length > 1 ? `_${k + 1}` : ''}.jpg`;
+  const m = modal(`<div class="row" style="align-items:center"><h3 style="flex:1;margin:0">${esc(b.toko || 'Tanpa nama')} · ${esc(b.tanggal || '')}</h3><button data-x="tutup" style="flex:none">✕ Tutup</button></div>
+    ${full ? '' : '<p class="warn">Bon ini disimpan sebelum foto ukuran penuh tersedia — hanya ada thumbnail kecil.</p>'}
+    <div class="fviewer">${list.map((src, k) => `<img src="${src}" alt="Foto bon ${k + 1}">
+      <button data-x="dl" data-k="${k}" style="width:100%">⬇ Download${list.length > 1 ? ` foto ${k + 1}` : ''}</button>`).join('')}</div>`, true);
+  m.querySelector('.sheet').onclick = async (e) => {
+    const x = e.target.closest('[data-x]'); if (!x) return;
+    if (x.dataset.x === 'tutup') return closeModal();
+    const k = +x.dataset.k, blob = await (await fetch(list[k])).blob();
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nama(k);
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    toast('Foto bon diunduh');
+  };
+}
 /** isi / ubah sumber dana bon yang sudah tersimpan (ikut ke stok masuk dari bon itu) */
 function bonSumberModal(id) {
   const b = st.bons.find(x => x.id === id), list = st.S.sumberDana || [];
@@ -829,7 +847,7 @@ async function saveReview() {
   for (const p of rows) { await DB.put('purchases', p); st.purchases.push(p); }
   const rec = { id: bonId, ts: now, tanggal: rv.tanggal, toko: rv.toko, total: rv.total_bon || rv.items.reduce((a, it) => a + netTotal(it), 0),
     kontak: rv.kontak.trim(), noPO: rv.no_po.trim(), noSJ: rv.no_sj.trim(), pajak: +rv.pajak || 0, sumberDana: sumber,
-    nMasuk: rows.length, provider: rv.provider, thumbs: rv.thumbs,
+    nMasuk: rows.length, provider: rv.provider, thumbs: rv.thumbs, fotos: rv.fotos || [],
     items: rv.items.map(it => ({ nama_di_bon: it.nama_di_bon, kode_barang: it.kode_barang || '', qty: it.qty, satuan: it.satuan, harga_satuan: it.harga_satuan, total: netTotal(it), map: it.map, factor: it.factor, bahanId: it.bahanId || '',
       ...(it.promo ? { promo: true, diskon: +it.diskon || 0, totalSebelumDiskon: +it.total || it.qty * it.harga_satuan } : {}) })) };
   await DB.put('bons', rec); st.bons.push(rec);
@@ -1200,6 +1218,7 @@ document.addEventListener('click', async (e) => {
       case 'boncam': return bonCamera();
       case 'boncsv': return exportBonCSV(st.S, st.bons);
       case 'bonsd': return bonSumberModal(id);
+      case 'bonfoto': return bonFotoViewer(id);
       case 'bgreview': if (rv) return toast('Selesaikan review bon yang sedang dibuka dulu'); return nextQueued();
       case 'bgstop': if (await confirmBox('Batalkan baca bon yang sedang berjalan? (bon yang sudah selesai tetap bisa direview)', 'Batalkan')) bg.ctrl?.abort(); return;
       case 'bonmanual': bon.photos = []; return openReview({ tanggal: '', toko: '', total_bon: 0, items: [] }, 'manual');
