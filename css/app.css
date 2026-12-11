@@ -210,3 +210,11 @@ details.tday > summary { cursor: pointer; padding: 4px 0; }
 /* review bon: item promo */
 .row.promo { align-items: center; gap: 8px; margin: 4px 0; } .row.promo .chk { margin: 0; }
 .rv-row label.dsk { display: flex; flex-direction: row; flex: none; align-items: center; gap: 4px; font-size: .85rem; } .rv-row .dsk input { width: 64px; flex: none; min-height: 36px; padding: 4px 6px; text-align: right; }
+/* status baca bon di belakang layar */
+#bgjob { position: fixed; left: 8px; right: 8px; top: calc(var(--toph, 52px) + 6px); z-index: 6; display: flex; align-items: center; gap: 6px;
+  padding: 6px 6px 6px 12px; border-radius: 12px; font-size: .85rem; font-weight: 700; box-shadow: 0 4px 14px #0003; max-width: 560px; margin: 0 auto; }
+#bgjob[hidden] { display: none; }
+#bgjob span { flex: 1; min-width: 0; }
+#bgjob.run { background: #fff8e1; color: #6d4c00; border: 1px solid #f2b705; }
+#bgjob.ready { background: #e8f5e9; color: #1b5e20; border: 1px solid #43a047; }
+#bgjob button { flex: none; min-height: 36px; padding: 4px 12px; font-size: .85rem; }

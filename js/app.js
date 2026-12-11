@@ -68,6 +68,7 @@ function renderTop() {
   const hari = d >= 1 && d <= st.S.jumlahHari ? `Hari ${d}` : 'Di luar jadwal';
   const tgl = new Intl.DateTimeFormat('id-ID', { timeZone: C.TZ, weekday: 'short', day: 'numeric', month: 'short' }).format(new Date());
   $('#top').innerHTML = `<b>${esc(st.S.profil.nama)}</b><span>${hari} · ${tgl} ${navigator.onLine ? '' : '<span class="off">offline</span>'}</span>`;
+  document.documentElement.style.setProperty('--toph', $('#top').offsetHeight + 'px'); // posisi pita status bon
 }
 
 // ---------- KASIR ----------
@@ -516,35 +517,62 @@ async function aiWithLoading(kind, input, judul) {
   finally { clearInterval(iv); closeModal(); }
 }
 
-async function processBon() {
-  if (bon.photos.length < 2 || bon.gabung) {
-    try {
-      const res = await aiWithLoading('receipt', { images: bon.photos.map(p => p.b64) }, 'Membaca bon');
-      if (res.errors.length) toast('Pakai fallback: ' + res.errors.join(' · '), 5000);
-      openReview(res.data, res.provider);
-    } catch (e) { toast('Gagal baca bon: ' + e.message, 7000); }
-    return;
-  }
-  // beberapa foto = beberapa bon: baca semua dulu, lalu review satu per satu
-  const photos = bon.photos, q = [];
-  for (let i = 0; i < photos.length; i++) {
-    try {
-      const res = await aiWithLoading('receipt', { images: [photos[i].b64] }, `Membaca bon ${i + 1} dari ${photos.length}`);
-      q.push({ data: res.data, provider: res.provider, thumbs: [photos[i].thumb] });
-    } catch (e) {
-      if (e.name === 'AbortError') { toast('Dibatalkan'); break; }
-      q.push({ data: { tanggal: '', toko: '', total_bon: 0, items: [] }, provider: 'manual', thumbs: [photos[i].thumb], gagal: e.message });
+/**
+ * Baca bon di belakang layar: foto langsung dilepas, AI membaca + mencocokkan bahan,
+ * sementara kasir tetap bisa dipakai. Hasil masuk antrian review (bg.ready), dibuka lewat tombol status.
+ */
+const bg = { jobs: 0, done: 0, status: '', t0: 0, ctrl: null, ready: [], total: 0 };
+function processBon() {
+  const photos = bon.photos, jobs = photos.length < 2 || bon.gabung ? [photos] : photos.map(p => [p]);
+  bon.photos = []; renderBelanja();
+  bg.jobs += jobs.length;
+  if (!bg.ctrl) runBg(jobs); else bg.queue.push(...jobs); // sudah ada yang jalan → tambah ke antrian
+  toast('Bon dibaca di belakang layar — kasir tetap bisa dipakai', 3500);
+}
+async function runBg(jobs) {
+  bg.queue = jobs; bg.ctrl = new AbortController(); bg.t0 = Date.now();
+  const iv = setInterval(renderBg, 1000); renderBg();
+  try {
+    while (bg.queue.length) {
+      const ph = bg.queue.shift(), thumbs = ph.map(p => p.thumb);
+      let item;
+      try {
+        bg.status = 'membaca';  renderBg();
+        const res = await AI.runAI(st.S, 'receipt', { images: ph.map(p => p.b64) }, { signal: bg.ctrl.signal, onStatus: (x) => { bg.status = 'membaca di ' + x; } });
+        if (res.errors.length) toast('Pakai fallback: ' + res.errors.join(' · '), 5000);
+        bg.status = 'mencocokkan bahan'; renderBg();
+        item = { prep: await prepareReview(res.data, res.provider, thumbs, '', bg.ctrl.signal) };
+      } catch (e) {
+        if (bg.ctrl.signal.aborted) break;
+        item = { prep: await prepareReview({ tanggal: '', toko: '', total_bon: 0, items: [] }, 'manual', thumbs, e.message) };
+      }
+      bg.ready.push(item); bg.total++; bg.done++; renderBg();
     }
+  } finally {
+    clearInterval(iv);
+    if (bg.ctrl.signal.aborted) toast('Baca bon dibatalkan');
+    else if (bg.ready.length) { toast(`✅ ${bg.ready.length} bon selesai dibaca — ketuk "Review" di atas`, 5000); navigator.vibrate?.(200); }
+    bg.ctrl = null; bg.jobs = 0; bg.done = 0; bg.queue = []; renderBg();
   }
-  if (!q.length) return;
-  bon.queue = q; bon.qTotal = q.length; bon.photos = []; renderBelanja();
-  nextQueued();
+}
+/** pita status di bawah header: proses berjalan / bon siap direview */
+function renderBg() {
+  const el = $('#bgjob'); if (!el) return;
+  const run = !!bg.ctrl, n = bg.ready.length;
+  el.hidden = !run && !n;
+  if (el.hidden) return;
+  el.className = run ? 'run' : 'ready';
+  el.innerHTML = run
+    ? `<span>🤖 Bon ${Math.min(bg.done + 1, bg.jobs)}/${bg.jobs}: ${esc(bg.status)}… ${Math.floor((Date.now() - bg.t0) / 1000)} dtk${n ? ` · ${n} siap` : ''}</span>
+       ${n ? '<button data-act="bgreview">Review</button>' : ''}<button data-act="bgstop">Batal</button>`
+    : `<span>✅ ${n} bon siap direview</span><button data-act="bgreview">Review</button>`;
 }
 /** buka review bon berikutnya di antrian; false kalau habis */
 function nextQueued() {
-  const it = bon.queue?.shift();
-  if (!it) { bon.queue = null; return false; }
-  openReview(it.data, it.provider, it.thumbs, `${bon.qTotal - bon.queue.length}/${bon.qTotal}`, it.gagal);
+  const it = bg.ready.shift(); renderBg();
+  if (!it) { bg.total = 0; return false; }
+  const urut = bg.total > 1 ? `${bg.total - bg.ready.length}/${bg.total}` : '';
+  rv = { ...it.prep, urut }; renderReview();
   return true;
 }
 
@@ -631,26 +659,33 @@ function bonSumberModal(id) {
 
 // --- review bon ---
 async function openReview(data, provider, thumbs = bon.photos.map(p => p.thumb), urut = '', gagal = '') {
-  rv = { tanggal: data.tanggal || todayKey(), toko: data.toko || '', total_bon: data.total_bon || 0, provider, urut, gagal,
+  rv = { ...await prepareReview(data, provider, thumbs, gagal), urut }; renderReview();
+}
+/** susun state review dari hasil baca (+ pencocokan AI); silent bila ada signal (jalan di belakang layar) */
+async function prepareReview(data, provider, thumbs, gagal = '', signal = null) {
+  const r = { tanggal: data.tanggal || todayKey(), toko: data.toko || '', total_bon: data.total_bon || 0, provider, urut: '', gagal,
     kontak: data.kontak_supplier || '', no_po: data.no_po || '', no_sj: data.no_surat_jalan || '', pajak: data.pajak || 0,
     sumber: st.S.sumberTerakhir || '',
     thumbs,
     items: data.items.map(it => ({ ...it, ...mapRow(it.nama_di_bon, it.satuan) })) };
-  if (!rv.items.length) rv.items.push(blankBonRow());
-  else await smartMatch(rv.items, 'nama_di_bon');
-  renderReview();
+  if (!r.items.length) r.items.push(blankBonRow());
+  else await smartMatch(r.items, 'nama_di_bon', signal);
+  return r;
 }
 
 /**
  * Pencocokan pintar AI (Ollama, tanpa internet) untuk baris yang belum yakin:
  * 1) barang → bahan stok, 2) perkiraan isi kemasan kalau konversi satuan belum ketemu.
  */
-async function smartMatch(items, key) {
+async function smartMatch(items, key, bgSignal = null) {
   if (!st.S.ai.ollamaUrl) return;
   const ctrl = new AbortController();
-  const m = modal(`<h3>🤖 Mencocokkan bahan…</h3><p class="muted">AI mencocokkan barang ke daftar stok & memperkirakan isi kemasan.</p>
-    <button data-x="skip" style="width:100%">Lewati</button>`);
-  m.querySelector('.sheet').onclick = (e) => { if (e.target.closest('[data-x]')) ctrl.abort(); };
+  if (bgSignal) bgSignal.addEventListener('abort', () => ctrl.abort());
+  else {
+    const m = modal(`<h3>🤖 Mencocokkan bahan…</h3><p class="muted">AI mencocokkan barang ke daftar stok & memperkirakan isi kemasan.</p>
+      <button data-x="skip" style="width:100%">Lewati</button>`);
+    m.querySelector('.sheet').onclick = (e) => { if (e.target.closest('[data-x]')) ctrl.abort(); };
+  }
   try {
     const need = items.map((it, i) => ({ it, i })).filter(({ it }) => !it.ingat && it.qty > 0 && (it.map === '__baru' || it.skor < 0.8));
     const hasil = await AI.matchItems(st.S, need.map(({ it, i }) => ({ i, nama: it[key], qty: it.qty, satuan: it.satuan })), ctrl.signal) || [];
@@ -664,7 +699,7 @@ async function smartMatch(items, key) {
       if (f > 0) { it.factor = f; it.dariAI = true; it.aiIsi = okG ? `${fmtNum(g)} g ÷ ±${fmtNum(h.gram_per_satuan_bahan)} g = ${f}` : h.alasan; }
     }
   } catch (e) { if (!ctrl.signal.aborted) toast('Pencocokan AI dilewati: ' + e.message, 4000); }
-  finally { closeModal(); }
+  finally { if (!bgSignal) closeModal(); }
 }
 const blankBonRow = () => ({ nama_di_bon: '', kode_barang: '', qty: 1, satuan: 'pcs', harga_satuan: 0, total: 0, tidak_jelas: false, map: '__baru', skor: 0, kategori: 'bahan', factor: 1 });
 /** total baris setelah diskon promo (item promo default diskon 100% = gratis) */
@@ -1143,6 +1178,8 @@ document.addEventListener('click', async (e) => {
       case 'boncam': return bonCamera();
       case 'boncsv': return exportBonCSV(st.S, st.bons);
       case 'bonsd': return bonSumberModal(id);
+      case 'bgreview': if (rv) return toast('Selesaikan review bon yang sedang dibuka dulu'); return nextQueued();
+      case 'bgstop': if (await confirmBox('Batalkan baca bon yang sedang berjalan? (bon yang sudah selesai tetap bisa direview)', 'Batalkan')) bg.ctrl?.abort(); return;
       case 'bonmanual': bon.photos = []; return openReview({ tanggal: '', toko: '', total_bon: 0, items: [] }, 'manual');
       case 'resepai': return recipeInput(i);
       case 'aturopen': if (id === 'belanja') { history.pushState({ belanja: 1 }, ''); return showView('belanja', 'atur'); }
@@ -1268,7 +1305,7 @@ async function load() {
 }
 
 (async () => {
-  await load(); DB.persist(); restorePage(); refresh();
+  await load(); DB.persist(); restorePage(); refresh(); renderBg();
   // ganti tanggal saat aplikasi tetap terbuka → render ulang
   let lastDay = todayKey();
   setInterval(() => { if (todayKey() !== lastDay) { lastDay = todayKey(); refresh(); } }, 60000);
