@@ -214,3 +214,6 @@ textarea { min-height: 120px; }
 details.tday > summary { cursor: pointer; padding: 4px 0; }
 /* Target: daftar hutang per sumber dana */
 .hut { padding: 6px 0; border-bottom: 1px dashed var(--line); } .hut.skip { opacity: .55; } .hut .chk { margin: 0; }
+/* review bon: item promo */
+.row.promo { align-items: center; gap: 8px; margin: 4px 0; } .row.promo .chk { margin: 0; }
+.rv-row label.dsk { display: flex; flex-direction: row; flex: none; align-items: center; gap: 4px; font-size: .85rem; } .rv-row .dsk input { width: 64px; flex: none; min-height: 36px; padding: 4px 6px; text-align: right; }

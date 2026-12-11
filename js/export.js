@@ -171,16 +171,16 @@ export function exportBonCSV(S, bons) {
       .flatMap(([k, v]) => [k, Math.round(v)])],
     [],
     ['Tanggal', 'ID bon', 'Sumber dana', 'Supplier', 'Kontak supplier', 'No PO', 'No surat jalan', 'Kode barang', 'Nama barang', 'Jumlah', 'Satuan',
-      'Harga satuan', 'Total', 'Pajak', 'Masuk stok sebagai', 'Dibaca oleh'],
+      'Harga satuan', 'Total', 'Promo / diskon', 'Pajak', 'Masuk stok sebagai', 'Dibaca oleh'],
   ];
   for (const b of list) {
     const head = [b.tanggal, b.id, b.sumberDana || '', b.toko || '', b.kontak || '', b.noPO || '', b.noSJ || ''];
     for (const it of b.items || []) {
       const harga = +it.harga_satuan || (it.qty ? Math.round((+it.total || 0) / it.qty) : 0);
       const ke = it.map === '__abaikan' ? 'tidak (bukan stok)' : nama(it.bahanId || it.map) || it.nama_di_bon;
-      rows.push([...head, it.kode_barang || '', it.nama_di_bon, it.qty, it.satuan, harga, Math.round(+it.total || 0), '', ke, b.provider || 'manual']);
+      rows.push([...head, it.kode_barang || '', it.nama_di_bon, it.qty, it.satuan, harga, Math.round(+it.total || 0), it.promo ? `Promo diskon ${it.diskon}% (sebelum ${Math.round(it.totalSebelumDiskon || 0)})` : '', '', ke, b.provider || 'manual']);
     }
-    rows.push([...head, '', '— TOTAL BON —', '', '', '', Math.round(+b.total || 0), Math.round(+b.pajak || 0), '', b.provider || 'manual']);
+    rows.push([...head, '', '— TOTAL BON —', '', '', '', Math.round(+b.total || 0), '', Math.round(+b.pajak || 0), '', b.provider || 'manual']);
   }
   const blob = new Blob(['\ufeff' + rows.map(r => r.map(esc).join(',')).join('\r\n')], { type: 'text/csv' });
   return shareOrDownload(blob, `Audit_Belanja_${dateKey()}.csv`);

@@ -656,6 +656,8 @@ async function smartMatch(items, key) {
   finally { closeModal(); }
 }
 const blankBonRow = () => ({ nama_di_bon: '', kode_barang: '', qty: 1, satuan: 'pcs', harga_satuan: 0, total: 0, tidak_jelas: false, map: '__baru', skor: 0, kategori: 'bahan', factor: 1 });
+/** total baris setelah diskon promo (item promo default diskon 100% = gratis) */
+const netTotal = (it) => { const t = +it.total || (+it.qty || 0) * (+it.harga_satuan || 0); return it.promo ? Math.round(t * (1 - Math.min(100, Math.max(0, +it.diskon || 0)) / 100)) : t; };
 function rowFlags(it) {
   const f = [];
   if (it.tidak_jelas) f.push('tidak jelas di foto — cek ulang');
@@ -663,13 +665,13 @@ function rowFlags(it) {
   if (it.map !== '__abaikan') {
     if (!(it.qty > 0)) f.push('qty kosong');
     const exp = it.qty * it.harga_satuan;
-    if (it.harga_satuan && it.total && Math.abs(exp - it.total) > Math.max(1, it.total * 0.005)) f.push(`qty × harga = ${fmtRp(exp)} ≠ total ${fmtRp(it.total)}`);
+    if (!it.promo && it.harga_satuan && it.total && Math.abs(exp - it.total) > Math.max(1, it.total * 0.005)) f.push(`qty × harga = ${fmtRp(exp)} ≠ total ${fmtRp(it.total)}`);
     if (bahanById(it.map) && !(it.factor > 0)) f.push('isi konversi satuan');
   }
   return f;
 }
 function reviewSummary() {
-  const sum = rv.items.reduce((a, it) => a + (+it.total || 0), 0);
+  const sum = rv.items.reduce((a, it) => a + netTotal(it), 0);
   const masuk = rv.items.filter(it => it.map !== '__abaikan');
   const s1 = sum - rv.total_bon, s2 = sum + (+rv.pajak || 0) - rv.total_bon; // harga item bisa belum / sudah termasuk pajak
   const sel = rv.total_bon ? (Math.abs(s2) < Math.abs(s1) ? s2 : s1) : 0;
@@ -678,7 +680,8 @@ function reviewSummary() {
     <div class="kv"><span>Total bon</span><b class="num">${fmtRp(rv.total_bon)}</b></div>
     ${rv.total_bon && Math.abs(sel) >= 1 ? `<div class="warn">⚠ Selisih ${fmtRp(sel)} — cek baris yang terlewat / salah baca</div>` : ''}
     ${!+rv.pajak && rv.total_bon && Math.abs(sum - rv.total_bon) < 1 ? '<div class="muted">Ada PPN di bon? Isi kolom Pajak dan pastikan Total bon = nilai yang harus dibayar (setelah pajak).</div>' : ''}
-    <div class="muted">${masuk.length} baris masuk stok (${fmtRp(masuk.reduce((a, it) => a + (+it.total || 0), 0))})</div>`;
+    ${rv.items.some(it => it.promo) ? `<div class="muted">${rv.items.filter(it => it.promo).length} item promo — total item sudah dikurangi diskon</div>` : ''}
+    <div class="muted">${masuk.length} baris masuk stok (${fmtRp(masuk.reduce((a, it) => a + netTotal(it), 0))})</div>`;
 }
 function renderReview() {
   const rows = rv.items.map((it, i) => {
@@ -688,6 +691,8 @@ function renderReview() {
       <div class="row"><input data-rv="${i}.nama_di_bon" value="${esc(it.nama_di_bon)}" placeholder="Nama di bon"><input data-rv="${i}.kode_barang" value="${esc(it.kode_barang || '')}" placeholder="Kode" style="flex:0 0 84px"><button class="btn-sm" data-x="del" data-i="${i}" style="flex:none">✕</button></div>
       <div class="g4"><label>Qty<input data-rv="${i}.qty" inputmode="decimal" value="${it.qty}"></label><label>Satuan<input data-rv="${i}.satuan" value="${esc(it.satuan)}"></label>
         <label>Harga satuan<input data-rv="${i}.harga_satuan" inputmode="numeric" value="${it.harga_satuan}"></label><label>Total<input data-rv="${i}.total" inputmode="numeric" value="${it.total}"></label></div>
+      <div class="row promo"><label class="chk" style="flex:1"><input type="checkbox" data-rvpromo="${i}" ${it.promo ? 'checked' : ''}><span>Item promo</span></label>
+        ${it.promo ? `<label class="dsk">Diskon<input data-rv="${i}.diskon" inputmode="decimal" value="${it.diskon ?? 100}">%</label><span class="muted" id="rvn${i}">= ${fmtRp(netTotal(it))}</span>` : ''}</div>
       ${mapSelect(`data-rvmap="${i}"`, it)}
       <div class="muted" style="font-size:.78rem">${it.ingat ? 'diingat dari bon sebelumnya' : it.ai ? `🤖 ${esc(it.ai)}` : it.map !== '__baru' && it.map !== '__abaikan' ? `cocok ${Math.round(it.skor * 100)}%` : ''} ${stokIn}</div>
       ${convHtml(`data-rv="${i}.factor"`, it, it.satuan)}${katSelect(`data-rvkat="${i}"`, it)}
@@ -715,6 +720,7 @@ function renderReview() {
       it[k] = ['nama_di_bon', 'satuan', 'kode_barang'].includes(k) ? el.value : parseNum(el.value);
       if (k === 'factor') it.dariAI = false; // diisi/diubah sendiri → boleh diingat
       if (k === 'satuan') setFactor(it, it.satuan);
+      if (it.promo && $(`#rvn${i}`)) $(`#rvn${i}`).textContent = `= ${fmtRp(netTotal(it))}`;
       const f = rowFlags(it); $(`#rvf${i}`).textContent = f.join(' · '); $(`#rvr${i}`).classList.toggle('bad', f.length > 0);
     } else return;
     $('#rvsum').innerHTML = reviewSummary();
@@ -723,6 +729,7 @@ function renderReview() {
     const el = e.target;
     if (el.dataset.rvmap) { const it = rv.items[+el.dataset.rvmap]; it.map = el.value; it.ingat = false; it.skor = 1; it.ai = ''; it.dariAI = false; setFactor(it, it.satuan); renderReview(); }
     if (el.dataset.rvkat) rv.items[+el.dataset.rvkat].kategori = el.value;
+    if (el.dataset.rvpromo) { const it = rv.items[+el.dataset.rvpromo]; it.promo = el.checked; if (it.promo && it.diskon == null) it.diskon = 100; renderReview(); }
     if (el.dataset.rv?.endsWith('.satuan')) renderReview();
   };
   sh.onclick = async (e) => {
@@ -748,15 +755,16 @@ async function saveReview() {
     else if (!it.dariNama && !it.dariAI) rememberUnit(it.satuan, b, factor); // isi dari nama / perkiraan AI tidak diingat (kemasan lain bisa beda)
     if (key) S.bonMap[key] = b.id;
     it.bahanId = b.id;
-    const qty = it.qty * factor, total = +it.total || it.qty * it.harga_satuan;
+    const qty = it.qty * factor, total = netTotal(it); // promo: modal = harga setelah diskon
     rows.push({ id: C.newId('P'), ts: now + k, tanggal: rv.tanggal || todayKey(), toko: rv.toko, namaDiBon: it.nama_di_bon,
-      bahanId: b.id, qty, satuan: b.satuan, hargaSatuan: qty ? total / qty : 0, total, bonId, sumberDana: sumber });
+      bahanId: b.id, qty, satuan: b.satuan, hargaSatuan: qty ? total / qty : 0, total, bonId, sumberDana: sumber, ...(it.promo ? { promo: true, diskon: +it.diskon || 0 } : {}) });
   });
   for (const p of rows) { await DB.put('purchases', p); st.purchases.push(p); }
-  const rec = { id: bonId, ts: now, tanggal: rv.tanggal, toko: rv.toko, total: rv.total_bon || rv.items.reduce((a, it) => a + (+it.total || 0), 0),
+  const rec = { id: bonId, ts: now, tanggal: rv.tanggal, toko: rv.toko, total: rv.total_bon || rv.items.reduce((a, it) => a + netTotal(it), 0),
     kontak: rv.kontak.trim(), noPO: rv.no_po.trim(), noSJ: rv.no_sj.trim(), pajak: +rv.pajak || 0, sumberDana: sumber,
     nMasuk: rows.length, provider: rv.provider, thumbs: rv.thumbs,
-    items: rv.items.map(({ nama_di_bon, kode_barang, qty, satuan, harga_satuan, total, map, factor, bahanId }) => ({ nama_di_bon, kode_barang: kode_barang || '', qty, satuan, harga_satuan, total, map, factor, bahanId: bahanId || '' })) };
+    items: rv.items.map(it => ({ nama_di_bon: it.nama_di_bon, kode_barang: it.kode_barang || '', qty: it.qty, satuan: it.satuan, harga_satuan: it.harga_satuan, total: netTotal(it), map: it.map, factor: it.factor, bahanId: it.bahanId || '',
+      ...(it.promo ? { promo: true, diskon: +it.diskon || 0, totalSebelumDiskon: +it.total || it.qty * it.harga_satuan } : {}) })) };
   await DB.put('bons', rec); st.bons.push(rec);
   S.sumberDana = S.sumberDana || [];
   if (!S.sumberDana.some(d => d.toLowerCase() === sumber.toLowerCase())) S.sumberDana.push(sumber); // diingat jadi pilihan berikutnya
