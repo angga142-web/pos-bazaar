@@ -6,7 +6,7 @@ compatibility_flags = ["nodejs_compat"]
 [vars]
 # Origin GitHub Pages yang boleh memanggil Worker (pisahkan koma kalau lebih dari satu).
 # Ganti <user> dengan username GitHub kamu. Ini bukan rahasia.
-ALLOWED_ORIGIN = "https://<user>.github.io"
+ALLOWED_ORIGIN = "https://angga142-web.github.io"
 CLAUDE_MODEL = "claude-sonnet-5-5"
 
 # Rahasia (JANGAN ditulis di file ini) — isi lewat:
