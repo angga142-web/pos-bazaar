@@ -95,15 +95,13 @@ function renderKasir() {
   }).join('');
   const okToday = st.txs.filter(t => t.tanggal === todayKey() && t.status === 'ok');
   const v = $('#v-kasir');
-  // menu ke-4 dst = menu jarang dibeli: baris ringkas di bawah 3 kartu
+  // menu ke-4 dst = menu jarang dibeli: dipilih dari daftar di bawah 3 kartu (tiap pilih = +1 ke keranjang)
   const extra = S.menu.slice(3).map(m => {
     const p = C.portionsLeft(S, m, stock, cart);
-    return `<div class="xrow ${cart[m.id] ? 'on' : ''}"><div class="xn"><b>${esc(m.nama)}</b><small>${fmtRp(m.harga)}${m.resep.some(r => r.qty > 0) ? ` · sisa ${p.n}` : ''}</small></div>
-      <button data-act="minus" data-id="${m.id}" ${cart[m.id] ? '' : 'disabled'}>−</button><span class="xc">${cart[m.id] || 0}</span>
-      <button class="plus" data-act="plus" data-id="${m.id}">+</button></div>`;
+    return `<option value="${m.id}">${esc(m.nama)} · ${fmtRp(m.harga)}${m.resep.some(r => r.qty > 0) ? ` · sisa ${p.n}` : ''}${cart[m.id] ? ` (×${cart[m.id]})` : ''}</option>`;
   }).join('');
   v.innerHTML = `${targetBanner(ts, true)}<div class="mgrid">${menus}</div>
-    ${extra ? `<div class="xlist">${extra}</div>` : ''}
+    ${extra ? `<select class="xpick" id="xpick" aria-label="Pilih menu lain"><option value="">+ Pilih menu lain…</option>${extra}</select>` : ''}
     <div class="card cart">${lines || '<p class="muted">Ketuk gambar / + untuk menambah.</p>'}
       <div class="row tot"><button class="btn-sm" data-act="clear" ${total ? '' : 'disabled'} style="flex:none">Kosongkan</button><div class="total num">${fmtRp(total)}</div></div></div>
     <div class="paybtns float">
@@ -1210,6 +1208,7 @@ document.addEventListener('click', async (e) => {
 
 document.addEventListener('change', async (e) => {
   const el = e.target;
+  if (el.id === 'xpick') { const id = el.value; el.value = ''; if (id) addToCart(id, 1); return; }
   if (el.dataset.k) return onSettingChange(el);
   if (el.dataset.bh !== undefined) { // sumber dana bukan hutang (mis. kas sendiri)
     const ex = st.S.danaBukanHutang = st.S.danaBukanHutang || [], k = el.dataset.bh;
