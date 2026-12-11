@@ -63,11 +63,17 @@ function showView(view, navKey = view) {
   refresh(); window.scrollTo(0, 0);
 }
 
+/** versi app = nama cache service worker yang aktif (pos-bazaar-vNN), dibaca sekali saat start */
+let appVer = '';
+if (window.caches) caches.keys().then(ks => {
+  const v = ks.map(k => +(k.match(/^pos-bazaar-v(\d+)$/) || [])[1]).filter(n => n > 0).sort((a, b) => b - a)[0];
+  if (v) { appVer = `v${v}`; if (st.S) renderTop(); }
+}).catch(() => {});
 function renderTop() {
   const d = C.dayIndex(todayKey(), st.S.tanggalMulai);
-  const hari = d >= 1 && d <= st.S.jumlahHari ? `Hari ${d}` : 'Di luar jadwal';
+  const hari = d < 1 ? `H-${1 - d} event` : d <= st.S.jumlahHari ? `Hari ${d}` : 'Event selesai';
   const tgl = new Intl.DateTimeFormat('id-ID', { timeZone: C.TZ, weekday: 'short', day: 'numeric', month: 'short' }).format(new Date());
-  $('#top').innerHTML = `<b>${esc(st.S.profil.nama)}</b><span>${hari} · ${tgl} ${navigator.onLine ? '' : '<span class="off">offline</span>'}</span>`;
+  $('#top').innerHTML = `<b>${esc(st.S.profil.nama)}${appVer ? ` <small class="ver">${appVer}</small>` : ''}</b><span>${hari} · ${tgl} ${navigator.onLine ? '' : '<span class="off">offline</span>'}</span>`;
   document.documentElement.style.setProperty('--toph', $('#top').offsetHeight + 'px'); // posisi pita status bon
 }
 
