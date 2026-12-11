@@ -100,7 +100,8 @@ export function computeStock(settings, txs, purchases) {
   for (const s of Object.values(st)) {
     s.sisa = s.awal + s.masuk + s.koreksi - s.terpakai;
     s.avg = s.sisa > 1e-9 ? s.nilai / s.sisa : s.lastPrice;
-    s.pct = (s.awal + s.masuk) > 0 ? s.sisa / (s.awal + s.masuk) : 0;
+    const dasar = s.awal + s.masuk + s.koreksi; // koreksi ikut: stok masuk yang salah input (mis. 10 juta → 1) tidak bikin tanda menipis
+    s.pct = dasar > 0 ? s.sisa / dasar : 0;
     s.low = s.pct < 0.10;
   }
   return st;
