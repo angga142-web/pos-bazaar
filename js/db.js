@@ -33,6 +33,7 @@ export const getKV = (k) => run('kv', 'readonly', s => s.get(k));
 export const setKV = (k, v) => run('kv', 'readwrite', s => s.put(v, k));
 export const all = (store) => run(store, 'readonly', s => s.getAll());
 export const put = (store, v) => run(store, 'readwrite', s => s.put(v));
+export const del = (store, key) => run(store, 'readwrite', s => s.delete(key));
 export const clear = (store) => run(store, 'readwrite', s => s.clear());
 export async function replaceAll(store, rows) {
   return run(store, 'readwrite', s => { s.clear(); for (const r of rows) s.put(r); });

@@ -238,7 +238,7 @@ function renderStok() {
   const nilai = S.bahan.reduce((a, b) => a + stock[b.id].nilai, 0);
   const masuk = [...st.purchases].sort((a, b) => b.ts - a.ts).slice(0, 15).map(p =>
     `<div class="kv"><span>${esc(p.tanggal)} · ${esc(bahanById(p.bahanId)?.nama || p.bahanId)} +${fmtNum(p.qty)} ${esc(p.satuan || '')}<br><span class="muted">${esc(p.toko || '')}</span></span><span class="num">${fmtRp(p.total)}</span></div>`).join('');
-  $('#v-stok').innerHTML = `<h2>Porsi yang masih bisa dibuat</h2><div class="card">${porsi}</div>
+  $('#v-stok').innerHTML = `${simWarn()}<h2>Porsi yang masih bisa dibuat</h2><div class="card">${porsi}</div>
     ${lows.length ? `<div class="warn err">⚠ Sisa &lt; 10%: ${lows.map(b => esc(b.nama)).join(', ')}</div>` : ''}
     <h2>Bahan <span class="muted">· nilai sisa ${fmtRp(nilai)}</span></h2>
     <div class="tbl-wrap"><table><thead><tr><th>Bahan</th><th class="n">Sisa</th><th>Sat.</th><th class="n">Awal</th><th class="n">Masuk</th><th class="n">Terpakai</th><th class="n">Harga rata²</th><th class="n">Nilai sisa</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
@@ -278,6 +278,50 @@ function addStockModal(id) {
   };
 }
 
+// ---------- ADMIN: simulasi stok ----------
+const simRows = () => st.purchases.filter(p => p.simulasi);
+function simWarn() {
+  const r = simRows(); if (!r.length) return '';
+  return `<div class="warn">⚠ Ada stok simulasi oleh ${esc([...new Set(r.map(p => p.admin))].join(', '))} (${fmtRp(r.reduce((a, p) => a + p.total, 0))}). Hapus di Pengaturan → Admin sebelum bazar dimulai.</div>`;
+}
+/** kebutuhan bahan untuk target porsi semua menu, dikurangi sisa stok sekarang */
+function simPlan() {
+  const S = st.S, need = {};
+  for (const m of S.menu) {
+    const n = +m.target || (+m.targetHari || 0) * (S.jumlahHari || 1) || 50;
+    for (const r of m.resep) if (r.qty > 0) need[r.bahanId] = (need[r.bahanId] || 0) + r.qty * n;
+  }
+  return S.bahan.map(b => ({ b, q: +((need[b.id] || 0) - Math.max(0, stock[b.id].sisa)).toFixed(3) })).filter(x => x.q > 0);
+}
+async function simIsi() {
+  const nama = $('#admNama')?.value.trim();
+  if (!nama) return toast('Isi nama admin dulu');
+  const plan = simPlan();
+  if (!plan.length) return toast('Stok sudah cukup untuk target semua menu');
+  const harga = (b) => +b.harga || stock[b.id].lastPrice || 0;
+  const tot = plan.reduce((a, x) => a + x.q * harga(x.b), 0);
+  if (!await confirmBox(`Isi stok simulasi atas nama <b>${esc(nama)}</b>?<br><span class="muted" style="font-size:.85rem">${
+    plan.map(x => `${esc(x.b.nama)} +${fmtNum(x.q)} ${esc(x.b.satuan)}`).join(' · ')}</span><br>Total ${fmtRp(tot)} — cukup untuk target porsi tiap menu.`, 'Isi stok')) return;
+  const now = Date.now();
+  for (const { b, q } of plan) {
+    const p = { id: C.newId('P'), ts: now, tanggal: C.dateKey(now), toko: `SIMULASI · ${nama}`, namaDiBon: '', bahanId: b.id, qty: q, satuan: b.satuan,
+      hargaSatuan: harga(b), total: Math.round(q * harga(b)), bonId: '', simulasi: true, admin: nama };
+    await DB.put('purchases', p); st.purchases.push(p);
+  }
+  st.S.adminTerakhir = nama; await saveS(); refresh();
+  toast(`Stok simulasi terisi (${plan.length} bahan)`);
+}
+async function simHapus() {
+  const nama = $('#admNama')?.value.trim();
+  if (!nama) return toast('Isi nama admin dulu');
+  const r = simRows();
+  if (!await confirmBox(`Hapus ${r.length} baris stok simulasi (${fmtRp(r.reduce((a, p) => a + p.total, 0))}) atas nama <b>${esc(nama)}</b>?<br>Kalau sudah ada penjualan, sisa stok bisa jadi minus.`, 'Hapus')) return;
+  for (const p of r) await DB.del('purchases', p.id);
+  st.purchases = st.purchases.filter(p => !p.simulasi);
+  st.S.adminTerakhir = nama; await saveS(); refresh();
+  toast('Stok simulasi dihapus');
+}
+
 // ---------- LAPORAN ----------
 function renderLaporan() {
   const S = st.S, f = st.filter, r = C.report(S, st.txs, f);
@@ -300,7 +344,7 @@ function renderLaporan() {
       ${d.menus.map(m => kv(esc(m.nama), `${m.sold} / ${m.target} porsi ${m.sold >= m.target && m.target ? '✓' : ''}`, 'sub')).join('')}</div>`).join('');
   // ringkasan laba-rugi dibuat padat: rincian jadi satu baris kecil di bawah tiap pos (muat 1 layar HP)
   const det = (arr) => `<div class="det">${arr.join(' · ')}</div>`;
-  $('#v-laporan').innerHTML = `<div class="chips">${chips}</div>
+  $('#v-laporan').innerHTML = `${simWarn()}<div class="chips">${chips}</div>
     <div class="card lr">
       <div class="kv omz"><span>Omzet<small>${r.nTx} transaksi${r.nVoid ? ` · ${r.nVoid} void` : ''}</small></span><span class="num">${fmtRp(r.omzet)}</span></div>
       ${kv('Porsi terjual', Object.values(r.porsi).reduce((a, p) => a + p.qty, 0))}
@@ -719,6 +763,12 @@ function renderAtur() {
     qris: { ic: '📱', t: 'QRIS Statis', d: S.qris ? 'terpasang' : 'belum ada', h: `<div class="card">${S.qris ? `<img src="${S.qris}" style="max-width:220px;display:block;margin:0 auto 8px">` : '<p class="muted">Belum ada gambar.</p>'}
       <label class="btn" style="display:flex;align-items:center;justify-content:center">Upload gambar QRIS<input type="file" accept="image/*" id="qrisFile" hidden></label>
       ${S.qris ? '<button class="btn-sm" data-act="delqris" style="margin-top:8px">Hapus gambar</button>' : ''}</div>` },
+    admin: { ic: '🛠️', t: 'Admin', d: simRows().length ? 'stok simulasi aktif' : 'simulasi stok', h: `<div class="card">
+      <h3>Simulasi stok</h3><p class="muted">Isi semua bahan sampai cukup untuk target porsi tiap menu, supaya kasir bisa langsung dicoba.
+      Tercatat sebagai stok masuk "SIMULASI" atas nama admin, dan bisa dihapus sekaligus.</p>
+      <label class="f">Nama admin (wajib)<input id="admNama" value="${esc(S.adminTerakhir || '')}" placeholder="mis. Angga" autocomplete="off"></label>
+      <button class="btn-p" data-act="simisi" style="width:100%">Isi stok simulasi</button>
+      ${simRows().length ? `${simWarn()}<button data-act="simhapus" style="width:100%">Hapus stok simulasi</button>` : ''}</div>` },
     backup: { ic: '💾', t: 'Backup & Reset', d: 'export / import', h: `<div class="card"><button data-act="json" style="width:100%">Export JSON</button>
       <label class="btn" style="display:flex;align-items:center;justify-content:center;margin-top:8px">Import JSON<input type="file" accept="application/json,.json" id="importFile" hidden></label>
       <button data-act="reset" style="width:100%;margin-top:8px;color:var(--red)">Reset semua data</button>
@@ -846,6 +896,8 @@ document.addEventListener('click', async (e) => {
       case 'resepai': return recipeInput(i);
       case 'aturopen': st.aturSub = id; history.pushState({ atur: id }, ''); renderAtur(); return window.scrollTo(0, 0);
       case 'aturback': return history.state?.atur ? history.back() : (st.aturSub = null, renderAtur());
+      case 'simisi': return simIsi();
+      case 'simhapus': return simHapus();
       case 'tesollama': return testOllama();
       case 'tesworker': return testWorker();
       case 'blepick': { const n = await PR.bleChoose(); toast('Terhubung: ' + n); return renderAtur(); }
