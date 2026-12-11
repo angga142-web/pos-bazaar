@@ -169,3 +169,17 @@ textarea { min-height: 120px; }
 #v-kasir .tot { margin-top: 4px; } #v-kasir .total { font-size: 1.8rem; }
 #v-kasir .paybtns button { min-height: 64px; }
 .histbtn { width: 100%; min-height: 44px; }
+/* menu tambahan (jarang dibeli) + tombol bayar melayang */
+#v-kasir:not([hidden]) { padding-bottom: 76px; overflow-y: auto; } /* huruf sangat besar: area tengah bisa digeser, tombol bayar tetap */
+#v-kasir .mgrid { min-height: 150px; }
+.xlist { max-height: 150px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.xrow { display: grid; grid-template-columns: 1fr 46px 30px 46px; align-items: center; gap: 6px; padding: 3px 3px 3px 10px;
+  background: var(--card); border: 2px solid var(--line); border-radius: 10px; }
+.xrow.on { border-color: var(--red); }
+.xrow .xn { min-width: 0; line-height: 1.15; } .xrow .xn b { display: block; font-size: .92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.xrow .xn small { font-size: .74rem; color: var(--mute); }
+.xrow button { width: auto; height: 42px; min-height: 42px; padding: 0; font-size: 1.4rem; }
+.xrow .xc { text-align: center; font-weight: 800; font-size: 1.1rem; }
+.paybtns.float { position: fixed; left: 0; right: 0; z-index: 5; bottom: calc(72px + env(safe-area-inset-bottom)); padding: 6px 10px;
+  max-width: 760px; margin: 0 auto; background: linear-gradient(transparent, var(--bg) 30%); }
+.paybtns.float button { box-shadow: 0 4px 14px #0003; }

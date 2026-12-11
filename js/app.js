@@ -60,7 +60,7 @@ function renderKasir() {
     `<div class="kv"><span>${cart[m.id]} × ${esc(m.nama)}</span><span class="num">${fmtRp(cart[m.id] * m.harga)}</span></div>`).join('');
   const ts = targetToday(), showT = !!ts;
   const kurang = Object.fromEntries((ts?.menus || []).map(x => [x.id, x.kurang]));
-  const menus = S.menu.map(m => {
+  const menus = S.menu.slice(0, 3).map(m => {
     const p = C.portionsLeft(S, m, stock, cart);
     const lim = bahanById(p.limiter);
     return `<div class="mc ${cart[m.id] ? 'on' : ''}">
@@ -75,10 +75,18 @@ function renderKasir() {
   }).join('');
   const okToday = st.txs.filter(t => t.tanggal === todayKey() && t.status === 'ok');
   const v = $('#v-kasir');
+  // menu ke-4 dst = menu jarang dibeli: baris ringkas di bawah 3 kartu
+  const extra = S.menu.slice(3).map(m => {
+    const p = C.portionsLeft(S, m, stock, cart);
+    return `<div class="xrow ${cart[m.id] ? 'on' : ''}"><div class="xn"><b>${esc(m.nama)}</b><small>${fmtRp(m.harga)}${m.resep.some(r => r.qty > 0) ? ` · sisa ${p.n}` : ''}</small></div>
+      <button data-act="minus" data-id="${m.id}" ${cart[m.id] ? '' : 'disabled'}>−</button><span class="xc">${cart[m.id] || 0}</span>
+      <button class="plus" data-act="plus" data-id="${m.id}">+</button></div>`;
+  }).join('');
   v.innerHTML = `${targetBanner(ts, true)}<div class="mgrid">${menus}</div>
+    ${extra ? `<div class="xlist">${extra}</div>` : ''}
     <div class="card cart">${lines || '<p class="muted">Ketuk gambar / + untuk menambah.</p>'}
       <div class="row tot"><button class="btn-sm" data-act="clear" ${total ? '' : 'disabled'} style="flex:none">Kosongkan</button><div class="total num">${fmtRp(total)}</div></div></div>
-    <div class="paybtns">
+    <div class="paybtns float">
       <button class="btn-p" data-act="pay" data-m="qris" ${total ? '' : 'disabled'}>QRIS</button>
       <button class="btn-g" data-act="pay" data-m="tunai" ${total ? '' : 'disabled'}>Tunai</button>
     </div>
@@ -143,7 +151,8 @@ async function doPrint(tx) {
 
 async function addToCart(id, d) {
   const m = st.S.menu.find(x => x.id === id);
-  if (d > 0 && C.portionsLeft(st.S, m, stock, st.cart).n < 1) {
+  const adaResep = m.resep.some(r => r.qty > 0); // menu tanpa resep: stok tidak dicek
+  if (d > 0 && adaResep && C.portionsLeft(st.S, m, stock, st.cart).n < 1) {
     const lim = bahanById(C.portionsLeft(st.S, m, stock, {}).limiter);
     if (!await confirmBox(`Stok tercatat tidak cukup untuk <b>${esc(m.nama)}</b> (pembatas: ${esc(lim?.nama || '-')}). Tetap tambah?`, 'Tetap tambah')) return;
   }
@@ -635,6 +644,7 @@ function renderAtur() {
         <button class="btn-sm" data-act="delresep" data-i="${i}" data-j="${j}">✕</button></div>`).join('')}
       <div class="grid2"><button class="btn-sm" data-act="addresep" data-i="${i}">+ Bahan resep</button>
         <button class="btn-sm" data-act="resepai" data-i="${i}">📷 Resep dari foto / teks</button></div>
+      ${S.menu.length > 1 ? `<button class="btn-sm" data-act="delmenu" data-i="${i}" style="margin-top:8px">Hapus menu</button>` : ''}
     </details>`).join('');
   const bahan = S.bahan.map((b, i) => `<details class="card"><summary>${esc(b.nama)} · ${fmtNum(b.stokAwal)} ${esc(b.satuan)} · ${fmtRp(b.harga)}</summary>
       <div class="bahan-ed"><div class="full">${inp(`bahan.${i}.nama`, b.nama, 'text', 'Nama')}</div>
@@ -648,7 +658,8 @@ function renderAtur() {
       ${inp('profil.nama', S.profil.nama, 'text', 'Nama usaha')}${inp('profil.info', S.profil.info, 'text', 'Info stand / IG')}${inp('profil.footer', S.profil.footer, 'text', 'Footer struk')}</div>
       <h2>Acara</h2><div class="card"><div class="grid2">${inp('tanggalMulai', S.tanggalMulai, 'date', 'Tanggal hari 1')}${inp('jumlahHari', S.jumlahHari, 'number', 'Jumlah hari')}</div>
       ${inp('kasOperasional', S.kasOperasional, 'number', 'Kas operasional awal (Rp)')}</div>` },
-    menu: { ic: '🍝', t: 'Menu & Resep', d: `${S.menu.length} menu`, h: menus },
+    menu: { ic: '🍝', t: 'Menu & Resep', d: `${S.menu.length} menu`, h: `<p class="muted">3 menu teratas tampil besar di Kasir, sisanya jadi daftar kecil di bawahnya.</p>${menus}
+      <button data-act="addmenu" style="width:100%">+ Menu baru</button>` },
     bahan: { ic: '🥫', t: 'Bahan', d: `${S.bahan.length} bahan`, h: `${bahan}<button data-act="addbahan" style="width:100%">+ Bahan baru</button>` },
     biaya: { ic: '💸', t: 'Biaya & Booth', d: `booth ${fmtShort(r.booth)}`, h: `<div class="card"><div class="grid2">${inp('ops.gas', S.ops.gas, 'number', 'Gas & listrik (Rp)')}${inp('ops.tenaga', S.ops.tenaga, 'number', 'Tenaga (Rp)')}</div>
       <h3>Sewa booth</h3>
@@ -843,6 +854,17 @@ document.addEventListener('click', async (e) => {
       case 'delqris': st.S.qris = ''; await saveS(); return renderAtur();
       case 'addresep': return rerenderAturKeepOpen(() => { st.S.menu[i].resep.push({ bahanId: st.S.bahan[0].id, qty: 1 }); });
       case 'delresep': return rerenderAturKeepOpen(() => { st.S.menu[i].resep.splice(+b.dataset.j, 1); });
+      case 'addmenu': return rerenderAturKeepOpen((open) => {
+        st.S.menu.push({ id: C.newId('M'), nama: 'Menu baru', harga: 0, target: 0, targetHari: 0, bumbu: 0, resep: [] });
+        return { open: [...open, true] };
+      });
+      case 'delmenu': {
+        const mn = st.S.menu[i];
+        if (st.txs.some(t => (t.items || []).some(x => x.menuId === mn.id))) return toast('Menu sudah pernah terjual — tidak bisa dihapus', 3500);
+        if (!await confirmBox(`Hapus menu ${esc(mn.nama)}?`, 'Hapus')) return;
+        delete st.cart[mn.id];
+        return rerenderAturKeepOpen((open) => { st.S.menu.splice(i, 1); return { open: open.filter((_, k) => k !== i) }; });
+      }
       case 'addbahan': return rerenderAturKeepOpen((open) => {
         st.S.bahan.push({ id: C.newId('B'), nama: 'Bahan baru', satuan: 'g', stokAwal: 0, harga: 0, kategori: 'bahan' });
         return { open: [...open.slice(0, st.S.menu.length + st.S.bahan.length - 1), true] };
