@@ -129,12 +129,12 @@ Urutan provider diatur di **Pengaturan → Baca foto (AI)** (utama + fallback ot
    ```
    lalu **restart Ollama** (keluar dari tray, buka lagi).
 3. Install [Tailscale](https://tailscale.com) di PC **dan** HP, login akun yang sama. Di admin console Tailscale aktifkan **MagicDNS** dan **HTTPS Certificates**.
-4. Di PC, buka HTTPS ke Ollama di jaringan Tailscale (port 8443, hanya tailnet — **jangan** pakai Funnel):
+4. Di PC, buka HTTPS ke Ollama di jaringan Tailscale (port 1234, hanya tailnet — **jangan** pakai Funnel):
    ```
-   tailscale serve --bg --https=8443 http://127.0.0.1:11434
+   tailscale serve --bg --https=1234 http://127.0.0.1:11434
    ```
-   Pakai port sendiri (8443) supaya tidak menimpa layanan lain yang sudah di-serve di port 443.
-   Alamatnya mis. `https://nama-pc.tailXXXX.ts.net:8443` (lihat `tailscale serve status`).
+   Pakai port sendiri (1234) supaya tidak menimpa layanan lain yang sudah di-serve di port 443.
+   Alamatnya mis. `https://nama-pc.tailXXXX.ts.net:1234` (lihat `tailscale serve status`).
 5. Di POS: Pengaturan → Baca foto (AI) → **Base URL** = alamat itu, Model `qwen3-vl:8b-instruct-q4_K_M`, Timeout 180 → **Tes koneksi Ollama**.
    Pertama kali, Chrome di HP menanyakan izin **akses perangkat di jaringan lokal** → pilih **Izinkan**
    (kalau terlanjur ditolak: ikon gembok di address bar → Setelan situs → Akses jaringan lokal → Izinkan).
