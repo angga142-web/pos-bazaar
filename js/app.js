@@ -748,7 +748,17 @@ function convHtml(attr, row, satuan) {
   if (!b || C.normUnit(satuan) === C.normUnit(b.satuan)) return '';
   return `<div class="conv">1 ${esc(satuan || '?')} =<input ${attr} inputmode="decimal" value="${row.factor ?? ''}" placeholder="?">${esc(b.satuan)}</div>`;
 }
-const katSelect = (attr, row) => row.map === '__baru' ? `<div class="conv">Bahan baru, kategori <select ${attr}>
+/** bahan baru dari baris bon: dihitung dalam g/ml kalau ada ukuran di nama ("500G") atau satuannya berat/volume */
+function baruUnit(it) {
+  const u = C.normUnit(it.satuan);
+  if (!['g', 'kg', 'ml', 'l'].includes(u)) for (const s of ['g', 'ml']) { const f = C.packFactor(it.nama_di_bon, { satuan: s }); if (f) return { satuan: s, factor: f }; }
+  if (u === 'kg') return { satuan: 'g', factor: 1000 };
+  if (u === 'l') return { satuan: 'ml', factor: 1000 };
+  return { satuan: u || 'pcs', factor: 1 };
+}
+const namaBaru = (it) => (it.namaBaru || '').trim() || it.nama_di_bon.trim();
+const katSelect = (attr, row, i = null) => row.map === '__baru' ? `${i !== null ? `<div class="conv">Nama bahan baru <input style="flex:1;width:auto" data-rv="${i}.namaBaru" value="${esc(row.namaBaru || '')}" placeholder="${esc(row.nama_di_bon)}"></div>` : ''}
+  <div class="conv">Bahan baru, kategori <select ${attr}>
   <option value="bahan" ${row.kategori !== 'kemasan' ? 'selected' : ''}>bahan</option><option value="kemasan" ${row.kategori === 'kemasan' ? 'selected' : ''}>kemasan</option></select></div>` : '';
 function newBahan(nama, satuan, harga, kategori) {
   const b = { id: C.newId('B'), nama: nama.trim() || 'Bahan baru', satuan: C.normUnit(satuan) || 'pcs', stokAwal: 0, harga: +harga || 0, kategori };
@@ -811,8 +821,11 @@ async function openReview(data, provider, thumbs = bon.photos.map(p => p.thumb),
   rv = { ...await prepareReview(data, provider, thumbs, gagal), urut }; renderReview();
 }
 /** susun state review dari hasil baca (+ pencocokan AI); silent bila ada signal (jalan di belakang layar) */
-/** AI kadang menaruh ukuran isi di satuan ("250gr") → satuan jadi pcs, ukuran pindah ke nama supaya isi kemasan terhitung */
+/** AI kadang menaruh ukuran isi di satuan ("250gr") → satuan jadi pcs, ukuran pindah ke nama supaya isi kemasan terhitung.
+ *  Satuan kosong + nama "…/KG" (barang timbangan) → satuan kg. */
 function sizeUnit(it) {
+  const per = !String(it.satuan || '').trim() && String(it.nama_di_bon || '').match(/\/\s*(kg|gr?|grm|ltr?|l)\b/i);
+  if (per) return { ...it, satuan: per[1].toLowerCase() };
   if (!/^\s*\d/.test(it.satuan || '')) return it;
   const nama = C.packGrams(it.nama_di_bon) ? it.nama_di_bon : `${it.nama_di_bon} ${it.satuan.trim()}`;
   return { ...it, nama_di_bon: nama, satuan: 'pcs' };
@@ -832,6 +845,14 @@ async function prepareReview(data, provider, thumbs, gagal = '', signal = null) 
  * Pencocokan pintar AI (Ollama, tanpa internet) untuk baris yang belum yakin:
  * 1) barang → bahan stok, 2) perkiraan isi kemasan kalau konversi satuan belum ketemu.
  */
+/** "Bawang bombay" vs "Bawang putih": kata pokok sama tapi kata jenisnya beda → bahan lain */
+const KATA_UMUM = new Set('pasta sheet lembar kering segar instan instant cair blok parut iris cacah bubuk asli premium'.split(' '));
+function bedaJenis(a, b) {
+  const wa = C.normName(a).split(' ').filter(w => w.length > 2 && !KATA_UMUM.has(w)), wb = C.normName(b).split(' ').filter(w => w.length > 2 && !KATA_UMUM.has(w));
+  const ada = (w, L) => L.some(x => C.similarity(w, x) >= 0.6);
+  const xa = wa.filter(w => !ada(w, wb)), xb = wb.filter(w => !ada(w, wa));
+  return wa.length > xa.length && xa.length > 0 && xb.length > 0;
+}
 async function smartMatch(items, key, bgSignal = null) {
   if (!st.S.ai.ollamaUrl) return;
   const ctrl = new AbortController();
@@ -844,7 +865,15 @@ async function smartMatch(items, key, bgSignal = null) {
   try {
     const need = items.map((it, i) => ({ it, i })).filter(({ it }) => !it.ingat && it.qty > 0 && (it.map === '__baru' || it.skor < 0.8));
     const hasil = await AI.matchItems(st.S, need.map(({ it, i }) => ({ i, nama: it[key], qty: it.qty, satuan: it.satuan })), ctrl.signal) || [];
-    for (const h of hasil) { const it = items[h.i]; it.map = h.bahan_id; it.skor = 1; it.ai = h.alasan; setFactor(it, it.satuan); }
+    for (const h of hasil) {
+      const it = items[h.i], b = bahanById(h.bahan_id);
+      // AI kecil kadang asal pilih ("Oregano" → Saus sambal): kalau nama yang ia sebut sendiri tidak mirip bahan itu, jadikan bahan baru
+      const ragu = b && b.kategori !== 'kemasan' && h.nama_bahan && ((C.similarity(h.nama_bahan, b.nama) < 0.45 && C.similarity(it[key], b.nama) < 0.45) || bedaJenis(h.nama_bahan, b.nama));
+      it.map = ragu ? '__baru' : h.bahan_id; it.skor = 1; it.ai = h.alasan;
+      // nama bersih dari AI dipakai hanya kalau masih nyambung dengan nama di bon (AI kecil kadang menulis "__baru" / "Garam" untuk lada)
+      if (it.map === '__baru' && h.nama_bahan && !h.nama_bahan.startsWith('__') && C.similarity(h.nama_bahan, it[key]) >= 0.25) it.namaBaru = h.nama_bahan;
+      setFactor(it, it.satuan);
+    }
     const isi = items.map((it, i) => ({ it, i, b: bahanById(it.map) })).filter(({ it, b }) => b && !(it.factor > 0));
     const est = await AI.estimateIsi(st.S, isi.map(({ it, i, b }) => ({ i, nama: it[key], gram: C.packGrams(it[key]), satuan: it.satuan, bahan: b.nama, satuanBahan: b.satuan })), ctrl.signal) || [];
     for (const h of est) {
@@ -887,7 +916,9 @@ function reviewSummary() {
 function renderReview() {
   const rows = rv.items.map((it, i) => {
     const fl = rowFlags(it), b = bahanById(it.map);
-    const stokIn = b && it.factor > 0 ? `→ masuk ${fmtNum(it.qty * it.factor)} ${esc(b.satuan)}${it.dariNama ? ' (isi dari nama barang)' : ''}` : '';
+    const bu = it.map === '__baru' && baruUnit(it);
+    const stokIn = b && it.factor > 0 ? `→ masuk ${fmtNum(it.qty * it.factor)} ${esc(b.satuan)}${it.dariNama ? ' (isi dari nama barang)' : ''}`
+      : bu ? `→ bahan baru "${esc(namaBaru(it))}", masuk ${fmtNum(it.qty * bu.factor)} ${esc(bu.satuan)}` : '';
     return `<div class="rv-row ${fl.length ? 'bad' : ''} ${it.map === '__abaikan' ? 'skip' : ''}" id="rvr${i}">
       <div class="row"><input data-rv="${i}.nama_di_bon" value="${esc(it.nama_di_bon)}" placeholder="Nama di bon"><input data-rv="${i}.kode_barang" value="${esc(it.kode_barang || '')}" placeholder="Kode" style="flex:0 0 84px"><button class="btn-sm" data-x="del" data-i="${i}" style="flex:none">✕</button></div>
       <div class="g4"><label>Qty<input data-rv="${i}.qty" inputmode="decimal" value="${it.qty}"></label><label>Satuan<input data-rv="${i}.satuan" value="${esc(it.satuan)}"></label>
@@ -896,7 +927,7 @@ function renderReview() {
         ${it.promo ? `<label class="dsk">Diskon<input data-rv="${i}.diskon" inputmode="decimal" value="${it.diskon ?? 100}">%</label><span class="muted" id="rvn${i}">= ${fmtRp(netTotal(it))}</span>` : ''}</div>
       ${mapSelect(`data-rvmap="${i}"`, it)}
       <div class="muted" style="font-size:.78rem">${it.ingat ? 'diingat dari bon sebelumnya' : it.ai ? `🤖 ${esc(it.ai)}` : it.map !== '__baru' && it.map !== '__abaikan' ? `cocok ${Math.round(it.skor * 100)}%` : ''} ${stokIn}</div>
-      ${convHtml(`data-rv="${i}.factor"`, it, it.satuan)}${katSelect(`data-rvkat="${i}"`, it)}
+      ${convHtml(`data-rv="${i}.factor"`, it, it.satuan)}${katSelect(`data-rvkat="${i}"`, it, i)}
       <div class="rv-flag" id="rvf${i}">${fl.map(esc).join(' · ')}</div></div>`;
   }).join('');
   const m = $('#modal'), keep = m.querySelector('.sheet')?.scrollTop || 0;
@@ -918,7 +949,7 @@ function renderReview() {
     if (el.dataset.rvh) { rv[el.dataset.rvh] = ['total_bon', 'pajak'].includes(el.dataset.rvh) ? parseNum(el.value) : el.value; }
     else if (el.dataset.rv) {
       const [i, k] = el.dataset.rv.split('.'), it = rv.items[+i];
-      it[k] = ['nama_di_bon', 'satuan', 'kode_barang'].includes(k) ? el.value : parseNum(el.value);
+      it[k] = ['nama_di_bon', 'satuan', 'kode_barang', 'namaBaru'].includes(k) ? el.value : parseNum(el.value);
       if (k === 'factor') it.dariAI = false; // diisi/diubah sendiri → boleh diingat
       if (k === 'satuan') setFactor(it, it.satuan);
       if (it.promo && $(`#rvn${i}`)) $(`#rvn${i}`).textContent = `= ${fmtRp(netTotal(it))}`;
@@ -958,7 +989,12 @@ async function saveReview() {
     const key = C.normName(it.nama_di_bon);
     if (it.map === '__abaikan') { if (key) S.bonMap[key] = '__abaikan'; return; }
     let b = bahanById(it.map), factor = it.factor;
-    if (it.map === '__baru') { b = newBahan(it.nama_di_bon, it.satuan, it.total && it.qty ? it.total / it.qty : it.harga_satuan, it.kategori); factor = 1; }
+    if (it.map === '__baru') { // nama bersih dari AI; baris dengan nama sama (mis. 3× bawang bombay) masuk ke satu bahan
+      const nm = namaBaru(it), bu = baruUnit(it);
+      b = S.bahan.find(x => C.normName(x.nama) === C.normName(nm)) || newBahan(nm, bu.satuan, 0, it.kategori);
+      factor = C.normUnit(b.satuan) === bu.satuan ? bu.factor : (C.unitFactor(S, it.satuan, b) || 1);
+      if (!(+b.harga > 0) && it.qty * factor) b.harga = netTotal(it) / (it.qty * factor);
+    }
     else if (!it.dariNama && !it.dariAI) rememberUnit(it.satuan, b, factor); // isi dari nama / perkiraan AI tidak diingat (kemasan lain bisa beda)
     if (key) S.bonMap[key] = b.id;
     it.bahanId = b.id;

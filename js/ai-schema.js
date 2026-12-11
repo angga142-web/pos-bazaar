@@ -62,6 +62,7 @@ Kembalikan JSON sesuai skema:
 - no_po: nomor PO (bisa tertulis "Customer PO", "PO No", "No. PO"). no_surat_jalan: nomor surat jalan (bisa "No. SJ", "Surat Jalan", "DO", "Delivery Order"). Kosong "" kalau tidak ada.
 - pajak: total PPN/pajak yang tertulis di bon (angka Rupiah), 0 kalau tidak ada. kode_barang per item: kode/SKU/PLU kalau tertulis, kosong kalau tidak.
 - items: setiap baris barang. nama_di_bon persis seperti tertulis; qty angka; satuan = satuan dari qty (kg, g, pack, slop, pcs, btl, dll — kalau tidak tertulis isi "pcs"); harga_satuan dan total dalam Rupiah sebagai angka tanpa titik/koma (contoh 45000).
+  Barang timbangan (nama berisi "/KG" atau qty desimal seperti 0.550) → satuan="kg".
   Ukuran isi kemasan di nama ("250gr", "1 kg", "500 ML") BUKAN satuan: biarkan di nama_di_bon, satuan="pcs". Contoh 4× "Daging Giling 250gr" → qty=4, satuan="pcs".
 - Barang yang sama bisa tercetak beberapa baris (di-scan berkali-kali). Hitung SEMUA baris: gabung jadi satu item dengan qty = jumlah baris dan total = jumlah semua barisnya. Jangan ada baris terlewat; cocokkan dengan "Jumlah barang" kalau tertulis.
 - Abaikan baris diskon/pajak/kembalian/tunai sebagai item.
@@ -83,9 +84,13 @@ export const RECIPE_PROMPT = `Baca resep masakan (dari gambar dan/atau teks). Ke
 - qty dan satuan bahan tetap seperti tertulis di resep (jangan dikonversi, jangan dibagi per porsi).`;
 
 export const MATCH_PROMPT = `Kamu membantu mencatat stok usaha makanan (pasta). Cocokkan tiap BARANG (dari bon belanja / resep) ke salah satu BAHAN di daftar stok.
+- barang: salin nama BARANG baris itu persis (untuk cek urutan).
+- nama_bahan: nama umum barang itu dalam bahasa Indonesia tanpa merek & ukuran (mis. "BAWANG P.KATING 500G" → "Bawang putih", "WW OREGANO @200 GRAM" → "Oregano", "BAWANG BOMBAY/KG" → "Bawang bombay", "D/M SPAGHETI PCH 1KG" → "Spaghetti").
 - bahan_id: id bahan yang paling cocok. Perhatikan sinonim, jenis, dan bentuk; abaikan merek & ukuran kemasan.
   Contoh: "Pasta Elbows" / "Makaroni" → Macaroni; "Spaghetti" / "Fettuccine" → pasta panjang; "Keju Mozarela" → Mozzarella; "Sendok garpu" / "Sfork" → Sfork; "Kantong kresek" → Plastik.
 - Daftar bahan juga berisi KEMASAN (kategori kemasan: tray, cup, sendok, plastik, dll). Barang kemasan → cocokkan ke kemasan itu, bukan diabaikan.
+- Cocokkan hanya kalau BAHANNYA sama. Jenis berbeda = bahan berbeda: bawang bombay ≠ bawang putih ≠ bawang merah, lada ≠ garam, oregano ≠ parsley. Ragu → "__baru".
+- Bon sering menyingkat: "BAWANG P." / "BWG PTH" = bawang putih, "BWG M." = bawang merah, "D/M" = Del Monte, "KATING" = jenis bawang putih, "PIPA" / "ELBOW" = makaroni.
 - "__baru": bahan masakan atau kemasan jualan yang TIDAK ada di daftar (mis. bawang, minyak, bumbu, kotak baru).
 - "__abaikan": hanya kalau jelas bukan bahan masakan dan bukan kemasan jualan (mis. bensin, parkir, alat tulis, sabun cuci).
 - alasan: singkat (maks 10 kata), bahasa Indonesia.`;

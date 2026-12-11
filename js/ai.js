@@ -1,5 +1,6 @@
 // Baca foto bon / resep: Ollama di PC (utama) + Claude via Cloudflare Worker (fallback)
 import { RECEIPT_SCHEMA, RECIPE_SCHEMA, RECEIPT_PROMPT, RECIPE_PROMPT, MATCH_PROMPT, ISI_PROMPT } from './ai-schema.js';
+import { similarity } from './core.js';
 
 const JOBS = {
   receipt: { schema: RECEIPT_SCHEMA, prompt: RECEIPT_PROMPT, path: '/parse-receipt' },
@@ -154,12 +155,17 @@ export async function matchItems(S, rows, signal) {
   if (!trimUrl(cfg.ollamaUrl) || !rows.length) return null;
   const ids = [...S.bahan.map(b => b.id), '__baru', '__abaikan'];
   const schema = { type: 'object', additionalProperties: false, required: ['hasil'], properties: { hasil: { type: 'array', items: {
-    type: 'object', additionalProperties: false, required: ['i', 'bahan_id', 'alasan'],
-    properties: { i: { type: 'number' }, bahan_id: { type: 'string', enum: ids }, alasan: { type: 'string' } } } } } };
+    type: 'object', additionalProperties: false, required: ['i', 'barang', 'nama_bahan', 'bahan_id', 'alasan'], // barang & nama_bahan dulu: AI menyebut barangnya apa, baru memilih bahan
+    properties: { i: { type: 'number' }, barang: { type: 'string' }, nama_bahan: { type: 'string' }, bahan_id: { type: 'string', enum: ids }, alasan: { type: 'string' } } } } } };
   const bahan = S.bahan.map(b => `${b.id} | ${b.nama} | ${b.satuan} | ${b.kategori || 'bahan'}`).join('\n');
   const barang = rows.map(r => `${r.i} | ${r.nama} | ${r.qty} ${r.satuan}`).join('\n');
   const raw = await ollamaChat(cfg, { schema }, `${MATCH_PROMPT}\n\nDAFTAR BAHAN (id | nama | satuan | kategori):\n${bahan}\n\nBARANG (i | nama | qty satuan):\n${barang}`, null, signal);
-  return (parseJSON(raw)?.hasil || []).map(h => ({ ...h, i: num(h.i) })).filter(h => rows.some(r => r.i === h.i) && ids.includes(h.bahan_id));
+  // AI kecil kadang menggeser nomor baris: pakai nama barang yang ia salin untuk menemukan baris yang benar
+  const pas = (h) => { const r = rows.find(r => r.i === num(h.i)); if (r && similarity(h.barang, r.nama) >= 0.6) return r.i;
+    const best = rows.map(r => [r.i, similarity(h.barang, r.nama)]).sort((a, b) => b[1] - a[1])[0]; return best && best[1] >= 0.6 ? best[0] : null; };
+  const out = new Map();
+  for (const h of parseJSON(raw)?.hasil || []) { const i = pas(h); if (i !== null && ids.includes(h.bahan_id) && !out.has(i)) out.set(i, { ...h, i }); }
+  return [...out.values()];
 }
 
 /** perkiraan isi kemasan: rows [{ i, nama, satuan, bahan, satuanBahan }] → [{ i, gram_per_satuan_bahan, isi_per_satuan_bon, alasan }] */
