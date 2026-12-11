@@ -96,7 +96,7 @@ const num = (v) => { const n = typeof v === 'string' ? parseFloat(v.replace(/[^\
 function mergeReceipt(parts) {
   const seen = new Set(), items = [];
   for (const p of parts) for (const it of p.items || []) {
-    const row = { nama_di_bon: String(it.nama_di_bon || '').trim(), qty: num(it.qty), satuan: String(it.satuan || 'pcs').trim(),
+    const row = { nama_di_bon: String(it.nama_di_bon || '').trim(), kode_barang: String(it.kode_barang || '').trim(), qty: num(it.qty), satuan: String(it.satuan || 'pcs').trim(),
       harga_satuan: num(it.harga_satuan), total: num(it.total), tidak_jelas: !!it.tidak_jelas };
     const key = JSON.stringify(row);
     if (seen.has(key)) continue; // duplikat persis (foto bon panjang yang tumpang tindih)
@@ -104,6 +104,10 @@ function mergeReceipt(parts) {
   }
   return { tanggal: parts.map(p => p.tanggal).find(t => /^\d{4}-\d{2}-\d{2}$/.test(t || '')) || '',
     toko: parts.map(p => (p.toko || '').trim()).find(Boolean) || '',
+    kontak_supplier: parts.map(p => (p.kontak_supplier || '').trim()).find(Boolean) || '',
+    no_po: parts.map(p => (p.no_po || '').trim()).find(Boolean) || '',
+    no_surat_jalan: parts.map(p => (p.no_surat_jalan || '').trim()).find(Boolean) || '',
+    pajak: Math.max(0, ...parts.map(p => num(p.pajak))),
     total_bon: Math.max(0, ...parts.map(p => num(p.total_bon))), items };
 }
 function mergeRecipe(parts) {

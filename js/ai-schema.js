@@ -7,10 +7,15 @@ export const RECEIPT_SCHEMA = {
   properties: {
     tanggal: { type: 'string', description: 'Tanggal di bon format YYYY-MM-DD, kosong kalau tidak ada' },
     toko: { type: 'string', description: 'Nama toko/penjual, kosong kalau tidak ada' },
+    kontak_supplier: { type: 'string', description: 'Telepon / alamat / email toko di bon, kosong kalau tidak ada' },
+    no_po: { type: 'string', description: 'Nomor PO / purchase order, kosong kalau tidak ada' },
+    no_surat_jalan: { type: 'string', description: 'Nomor surat jalan / delivery order, kosong kalau tidak ada' },
+    pajak: { type: 'number', description: 'Total pajak (PPN dll) di bon dalam Rupiah, 0 kalau tidak ada' },
     items: {
       type: 'array',
       items: item({
         nama_di_bon: { type: 'string' },
+        kode_barang: { type: 'string', description: 'Kode / SKU / PLU / barcode barang di bon, kosong kalau tidak ada' },
         qty: { type: 'number' },
         satuan: { type: 'string', description: 'apa adanya: kg, g, pack, slop, pcs, btl, ...' },
         harga_satuan: { type: 'number', description: 'Rupiah tanpa titik/koma' },
@@ -20,7 +25,7 @@ export const RECEIPT_SCHEMA = {
     },
     total_bon: { type: 'number', description: 'Total akhir di bon, 0 kalau tidak ada' },
   },
-  required: ['tanggal', 'toko', 'items', 'total_bon'],
+  required: ['tanggal', 'toko', 'kontak_supplier', 'no_po', 'no_surat_jalan', 'pajak', 'items', 'total_bon'],
   additionalProperties: false,
 };
 
@@ -53,7 +58,9 @@ export const RECIPE_SCHEMA = {
 export const RECEIPT_PROMPT = `Baca struk/nota belanja pada gambar ini (bisa struk minimarket cetak atau nota tulisan tangan).
 Kembalikan JSON sesuai skema:
 - tanggal: tanggal transaksi format YYYY-MM-DD (kosong "" kalau tidak ada).
-- toko: nama toko/penjual (kosong "" kalau tidak ada).
+- toko: nama toko/penjual (kosong "" kalau tidak ada). kontak_supplier: telepon/alamat/email toko kalau tertulis.
+- no_po (nomor PO) dan no_surat_jalan (nomor surat jalan / DO) kalau tertulis; kosong "" kalau tidak ada.
+- pajak: total PPN/pajak yang tertulis di bon (angka Rupiah), 0 kalau tidak ada. kode_barang per item: kode/SKU/PLU kalau tertulis, kosong kalau tidak.
 - items: setiap baris barang. nama_di_bon persis seperti tertulis; qty angka; satuan apa adanya (kg, g, pack, slop, pcs, btl, dll — kalau tidak tertulis isi "pcs"); harga_satuan dan total dalam Rupiah sebagai angka tanpa titik/koma (contoh 45000).
 - Abaikan baris diskon/pajak/kembalian/tunai sebagai item, tapi total_bon = total akhir yang dibayar (0 kalau tidak ada).
 - Jangan menebak. Kalau angka atau nama tidak terbaca jelas, isi sebisanya dan set tidak_jelas=true.`;

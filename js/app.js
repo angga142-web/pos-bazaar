@@ -1,6 +1,6 @@
 import * as C from './core.js';
 import * as DB from './db.js';
-import { exportExcel, exportCSV, exportJSON } from './export.js';
+import { exportExcel, exportCSV, exportJSON, exportBonCSV } from './export.js';
 import * as PR from './printer.js';
 import * as AI from './ai.js';
 
@@ -402,12 +402,16 @@ function renderBelanja() {
   $('#v-belanja').innerHTML = `<h2>Foto bon belanja</h2><div class="card">
       <div class="grid2"><label class="btn btn-p lbtn">📷 Foto bon<input type="file" accept="image/*" capture="environment" id="bonCam" hidden></label>
         <label class="btn lbtn">🖼 Galeri<input type="file" accept="image/*" multiple id="bonGal" hidden></label></div>
-      <p class="muted">Bon panjang? Foto per bagian — hasilnya digabung.</p>
+      <p class="muted">Bisa pilih beberapa foto sekaligus dari Galeri, atau foto berkali-kali. Tiap foto dibaca sebagai bon sendiri.</p>
       ${thumbs ? `<div class="phs">${thumbs}</div>` : ''}
-      <button class="btn-g" data-act="bonproc" style="width:100%;margin-top:10px" ${bon.photos.length ? '' : 'disabled'}>Baca bon (${bon.photos.length} foto)</button>
+      ${bon.photos.length > 1 ? `<label class="chk"><input type="checkbox" id="bonGabung" ${bon.gabung ? 'checked' : ''}><span>Gabung jadi 1 bon (bon panjang difoto per bagian)</span></label>` : ''}
+      <button class="btn-g" data-act="bonproc" style="width:100%;margin-top:10px" ${bon.photos.length ? '' : 'disabled'}>${
+        bon.photos.length > 1 && !bon.gabung ? `Baca ${bon.photos.length} bon` : `Baca bon (${bon.photos.length} foto)`}</button>
       ${prov ? `<p class="muted">Dibaca oleh: ${esc(prov)}</p>` : '<p class="warn">Isi dulu Pengaturan → Baca foto (AI).</p>'}
       <button data-act="bonmanual" style="width:100%">Isi bon manual (tanpa AI)</button></div>
-    <h2>Riwayat bon</h2><div class="card">${hist || '<p class="muted">Belum ada bon.</p>'}</div>`;
+    <h2>Riwayat bon</h2><div class="card">
+      ${st.bons.length ? `<button data-act="boncsv" style="width:100%;margin-bottom:8px">⬇ CSV audit belanja (${st.bons.length} bon · ${fmtRp(st.bons.reduce((a, b) => a + (+b.total || 0), 0))})</button>` : ''}
+      ${hist || '<p class="muted">Belum ada bon.</p>'}</div>`;
 }
 
 /** jalankan AI dengan layar loading + timer + tombol batal */
@@ -424,11 +428,35 @@ async function aiWithLoading(kind, input, judul) {
 }
 
 async function processBon() {
-  try {
-    const res = await aiWithLoading('receipt', { images: bon.photos.map(p => p.b64) }, 'Membaca bon');
-    if (res.errors.length) toast('Pakai fallback: ' + res.errors.join(' · '), 5000);
-    openReview(res.data, res.provider);
-  } catch (e) { toast('Gagal baca bon: ' + e.message, 7000); }
+  if (bon.photos.length < 2 || bon.gabung) {
+    try {
+      const res = await aiWithLoading('receipt', { images: bon.photos.map(p => p.b64) }, 'Membaca bon');
+      if (res.errors.length) toast('Pakai fallback: ' + res.errors.join(' · '), 5000);
+      openReview(res.data, res.provider);
+    } catch (e) { toast('Gagal baca bon: ' + e.message, 7000); }
+    return;
+  }
+  // beberapa foto = beberapa bon: baca semua dulu, lalu review satu per satu
+  const photos = bon.photos, q = [];
+  for (let i = 0; i < photos.length; i++) {
+    try {
+      const res = await aiWithLoading('receipt', { images: [photos[i].b64] }, `Membaca bon ${i + 1} dari ${photos.length}`);
+      q.push({ data: res.data, provider: res.provider, thumbs: [photos[i].thumb] });
+    } catch (e) {
+      if (e.name === 'AbortError') { toast('Dibatalkan'); break; }
+      q.push({ data: { tanggal: '', toko: '', total_bon: 0, items: [] }, provider: 'manual', thumbs: [photos[i].thumb], gagal: e.message });
+    }
+  }
+  if (!q.length) return;
+  bon.queue = q; bon.qTotal = q.length; bon.photos = []; renderBelanja();
+  nextQueued();
+}
+/** buka review bon berikutnya di antrian; false kalau habis */
+function nextQueued() {
+  const it = bon.queue?.shift();
+  if (!it) { bon.queue = null; return false; }
+  openReview(it.data, it.provider, it.thumbs, `${bon.qTotal - bon.queue.length}/${bon.qTotal}`, it.gagal);
+  return true;
 }
 
 // --- baris mapping bahan (dipakai review bon & resep) ---
@@ -461,14 +489,15 @@ function rememberUnit(satuan, bahan, factor) {
 }
 
 // --- review bon ---
-function openReview(data, provider) {
-  rv = { tanggal: data.tanggal || todayKey(), toko: data.toko || '', total_bon: data.total_bon || 0, provider,
-    thumbs: bon.photos.map(p => p.thumb),
+function openReview(data, provider, thumbs = bon.photos.map(p => p.thumb), urut = '', gagal = '') {
+  rv = { tanggal: data.tanggal || todayKey(), toko: data.toko || '', total_bon: data.total_bon || 0, provider, urut, gagal,
+    kontak: data.kontak_supplier || '', no_po: data.no_po || '', no_sj: data.no_surat_jalan || '', pajak: data.pajak || 0,
+    thumbs,
     items: data.items.map(it => ({ ...it, ...mapRow(it.nama_di_bon, it.satuan) })) };
   if (!rv.items.length) rv.items.push(blankBonRow());
   renderReview();
 }
-const blankBonRow = () => ({ nama_di_bon: '', qty: 1, satuan: 'pcs', harga_satuan: 0, total: 0, tidak_jelas: false, map: '__baru', skor: 0, kategori: 'bahan', factor: 1 });
+const blankBonRow = () => ({ nama_di_bon: '', kode_barang: '', qty: 1, satuan: 'pcs', harga_satuan: 0, total: 0, tidak_jelas: false, map: '__baru', skor: 0, kategori: 'bahan', factor: 1 });
 function rowFlags(it) {
   const f = [];
   if (it.tidak_jelas) f.push('tidak jelas di foto — cek ulang');
@@ -483,8 +512,10 @@ function rowFlags(it) {
 function reviewSummary() {
   const sum = rv.items.reduce((a, it) => a + (+it.total || 0), 0);
   const masuk = rv.items.filter(it => it.map !== '__abaikan');
-  const sel = rv.total_bon ? sum - rv.total_bon : 0;
+  const s1 = sum - rv.total_bon, s2 = sum + (+rv.pajak || 0) - rv.total_bon; // harga item bisa belum / sudah termasuk pajak
+  const sel = rv.total_bon ? (Math.abs(s2) < Math.abs(s1) ? s2 : s1) : 0;
   return `<div class="kv"><span>Total item</span><b class="num">${fmtRp(sum)}</b></div>
+    ${+rv.pajak ? `<div class="kv"><span>Pajak</span><b class="num">${fmtRp(rv.pajak)}</b></div>` : ''}
     <div class="kv"><span>Total bon</span><b class="num">${fmtRp(rv.total_bon)}</b></div>
     ${rv.total_bon && Math.abs(sel) >= 1 ? `<div class="warn">⚠ Selisih ${fmtRp(sel)} — cek baris yang terlewat / salah baca</div>` : ''}
     <div class="muted">${masuk.length} baris masuk stok (${fmtRp(masuk.reduce((a, it) => a + (+it.total || 0), 0))})</div>`;
@@ -494,7 +525,7 @@ function renderReview() {
     const fl = rowFlags(it), b = bahanById(it.map);
     const stokIn = b && it.factor > 0 ? `→ masuk ${fmtNum(it.qty * it.factor)} ${esc(b.satuan)}` : '';
     return `<div class="rv-row ${fl.length ? 'bad' : ''} ${it.map === '__abaikan' ? 'skip' : ''}" id="rvr${i}">
-      <div class="row"><input data-rv="${i}.nama_di_bon" value="${esc(it.nama_di_bon)}" placeholder="Nama di bon"><button class="btn-sm" data-x="del" data-i="${i}" style="flex:none">✕</button></div>
+      <div class="row"><input data-rv="${i}.nama_di_bon" value="${esc(it.nama_di_bon)}" placeholder="Nama di bon"><input data-rv="${i}.kode_barang" value="${esc(it.kode_barang || '')}" placeholder="Kode" style="flex:0 0 84px"><button class="btn-sm" data-x="del" data-i="${i}" style="flex:none">✕</button></div>
       <div class="g4"><label>Qty<input data-rv="${i}.qty" inputmode="decimal" value="${it.qty}"></label><label>Satuan<input data-rv="${i}.satuan" value="${esc(it.satuan)}"></label>
         <label>Harga satuan<input data-rv="${i}.harga_satuan" inputmode="numeric" value="${it.harga_satuan}"></label><label>Total<input data-rv="${i}.total" inputmode="numeric" value="${it.total}"></label></div>
       ${mapSelect(`data-rvmap="${i}"`, it)}
@@ -503,20 +534,23 @@ function renderReview() {
       <div class="rv-flag" id="rvf${i}">${fl.map(esc).join(' · ')}</div></div>`;
   }).join('');
   const m = $('#modal'), keep = m.querySelector('.sheet')?.scrollTop || 0;
-  modal(`<h3>Review bon <span class="muted">· dibaca ${esc(AI.PROVIDER_LABEL[rv.provider] || 'manual')}</span></h3>
+  modal(`<h3>Review bon${rv.urut ? ` ${rv.urut}` : ''} <span class="muted">· dibaca ${esc(AI.PROVIDER_LABEL[rv.provider] || 'manual')}</span></h3>
+    ${rv.gagal ? `<p class="warn">Foto ini gagal dibaca (${esc(rv.gagal)}). Isi manual, atau Batal untuk lanjut ke bon berikutnya.</p>` : ''}
     ${rv.thumbs.length ? `<div class="phs">${rv.thumbs.map(t => `<div class="ph"><img src="${t}" alt=""></div>`).join('')}</div>` : ''}
-    <div class="grid2"><label class="f">Tanggal bon<input type="date" data-rvh="tanggal" value="${esc(rv.tanggal)}"></label><label class="f">Toko<input data-rvh="toko" value="${esc(rv.toko)}"></label></div>
-    <label class="f">Total bon (Rp)<input data-rvh="total_bon" inputmode="numeric" value="${rv.total_bon}"></label>
+    <div class="grid2"><label class="f">Tanggal bon<input type="date" data-rvh="tanggal" value="${esc(rv.tanggal)}"></label><label class="f">Supplier / toko<input data-rvh="toko" value="${esc(rv.toko)}"></label></div>
+    <label class="f">Kontak supplier<input data-rvh="kontak" value="${esc(rv.kontak)}" placeholder="telepon / alamat"></label>
+    <div class="grid2"><label class="f">No PO<input data-rvh="no_po" value="${esc(rv.no_po)}"></label><label class="f">No surat jalan<input data-rvh="no_sj" value="${esc(rv.no_sj)}"></label></div>
+    <div class="grid2"><label class="f">Total bon (Rp)<input data-rvh="total_bon" inputmode="numeric" value="${rv.total_bon}"></label><label class="f">Pajak (Rp)<input data-rvh="pajak" inputmode="numeric" value="${rv.pajak}"></label></div>
     ${rows}<button class="btn-sm" data-x="add" style="width:100%">+ Baris</button>
     <div class="rv-foot"><div id="rvsum">${reviewSummary()}</div>
       <div class="row" style="margin-top:8px"><button data-x="batal">Batal</button><button class="btn-g" data-x="simpan" style="flex:2">Simpan ke Stok</button></div></div>`, true);
   const sh = m.querySelector('.sheet'); sh.scrollTop = keep;
   sh.oninput = (e) => {
     const el = e.target;
-    if (el.dataset.rvh) { rv[el.dataset.rvh] = el.dataset.rvh === 'total_bon' ? parseNum(el.value) : el.value; }
+    if (el.dataset.rvh) { rv[el.dataset.rvh] = ['total_bon', 'pajak'].includes(el.dataset.rvh) ? parseNum(el.value) : el.value; }
     else if (el.dataset.rv) {
       const [i, k] = el.dataset.rv.split('.'), it = rv.items[+i];
-      it[k] = ['nama_di_bon', 'satuan'].includes(k) ? el.value : parseNum(el.value);
+      it[k] = ['nama_di_bon', 'satuan', 'kode_barang'].includes(k) ? el.value : parseNum(el.value);
       if (k === 'satuan') setFactor(it, it.satuan);
       const f = rowFlags(it); $(`#rvf${i}`).textContent = f.join(' · '); $(`#rvr${i}`).classList.toggle('bad', f.length > 0);
     } else return;
@@ -530,7 +564,7 @@ function renderReview() {
   };
   sh.onclick = async (e) => {
     const x = e.target.closest('[data-x]')?.dataset.x; if (!x) return;
-    if (x === 'batal') { if (await confirmBox('Buang hasil baca bon ini?', 'Buang')) { rv = null; } else renderReview(); return; }
+    if (x === 'batal') { if (await confirmBox('Buang hasil baca bon ini?', 'Buang')) { rv = null; nextQueued(); } else renderReview(); return; }
     if (x === 'del') { rv.items.splice(+e.target.closest('[data-x]').dataset.i, 1); return renderReview(); }
     if (x === 'add') { rv.items.push(blankBonRow()); return renderReview(); }
     if (x === 'simpan') return saveReview();
@@ -547,16 +581,20 @@ async function saveReview() {
     if (it.map === '__baru') { b = newBahan(it.nama_di_bon, it.satuan, it.total && it.qty ? it.total / it.qty : it.harga_satuan, it.kategori); factor = 1; }
     else rememberUnit(it.satuan, b, factor);
     if (key) S.bonMap[key] = b.id;
+    it.bahanId = b.id;
     const qty = it.qty * factor, total = +it.total || it.qty * it.harga_satuan;
     rows.push({ id: C.newId('P'), ts: now + k, tanggal: rv.tanggal || todayKey(), toko: rv.toko, namaDiBon: it.nama_di_bon,
       bahanId: b.id, qty, satuan: b.satuan, hargaSatuan: qty ? total / qty : 0, total, bonId });
   });
   for (const p of rows) { await DB.put('purchases', p); st.purchases.push(p); }
   const rec = { id: bonId, ts: now, tanggal: rv.tanggal, toko: rv.toko, total: rv.total_bon || rv.items.reduce((a, it) => a + (+it.total || 0), 0),
-    nMasuk: rows.length, provider: rv.provider, thumbs: rv.thumbs, items: rv.items.map(({ nama_di_bon, qty, satuan, harga_satuan, total, map, factor }) => ({ nama_di_bon, qty, satuan, harga_satuan, total, map, factor })) };
+    kontak: rv.kontak.trim(), noPO: rv.no_po.trim(), noSJ: rv.no_sj.trim(), pajak: +rv.pajak || 0,
+    nMasuk: rows.length, provider: rv.provider, thumbs: rv.thumbs,
+    items: rv.items.map(({ nama_di_bon, kode_barang, qty, satuan, harga_satuan, total, map, factor, bahanId }) => ({ nama_di_bon, kode_barang: kode_barang || '', qty, satuan, harga_satuan, total, map, factor, bahanId: bahanId || '' })) };
   await DB.put('bons', rec); st.bons.push(rec);
-  await saveS(); rv = null; bon.photos = []; closeModal(); refresh();
+  await saveS(); rv = null; closeModal(); refresh();
   toast(`Stok bertambah dari ${rows.length} baris bon`, 3000);
+  if (!nextQueued()) { bon.photos = []; renderBelanja(); }
 }
 
 // --- resep dari foto / teks ---
@@ -893,6 +931,7 @@ document.addEventListener('click', async (e) => {
       case 'delfoto': delete st.S.menu[i].foto; await saveS(); return renderAtur();
       case 'delphoto': bon.photos.splice(i, 1); return renderBelanja();
       case 'bonproc': return processBon();
+      case 'boncsv': return exportBonCSV(st.S, st.bons);
       case 'bonmanual': bon.photos = []; return openReview({ tanggal: '', toko: '', total_bon: 0, items: [] }, 'manual');
       case 'resepai': return recipeInput(i);
       case 'aturopen': st.aturSub = id; history.pushState({ atur: id }, ''); renderAtur(); return window.scrollTo(0, 0);
@@ -972,6 +1011,7 @@ document.addEventListener('change', async (e) => {
     catch (err) { toast(err.message); }
     return;
   }
+  if (el.id === 'bonGabung') { bon.gabung = el.checked; return renderBelanja(); }
   if (['bonCam', 'bonGal', 'rcCam', 'rcGal'].includes(el.id) && el.files.length) {
     const isBon = el.id.startsWith('bon'), target = isBon ? bon.photos : rs.photos;
     for (const f of el.files) { try { target.push(await AI.compressImage(f)); } catch (err) { toast(err.message); } }

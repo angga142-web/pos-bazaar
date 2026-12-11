@@ -158,6 +158,32 @@ export function exportCSV(txs) {
   return shareOrDownload(blob, `Transaksi_${dateKey()}.csv`);
 }
 
+/** CSV audit semua bon (foto/manual): baris 1 = total belanja, lalu rincian per barang */
+export function exportBonCSV(S, bons) {
+  const esc = (v) => /[",\n;]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v;
+  const nama = (id) => S.bahan.find(b => b.id === id)?.nama || '';
+  const list = [...bons].sort((a, b) => (a.tanggal || '').localeCompare(b.tanggal || '') || a.ts - b.ts);
+  const total = list.reduce((a, b) => a + (+b.total || 0), 0), pajak = list.reduce((a, b) => a + (+b.pajak || 0), 0);
+  const tgl = list.map(b => b.tanggal).filter(Boolean);
+  const rows = [
+    ['TOTAL BELANJA', Math.round(total), 'Total pajak', Math.round(pajak), 'Jumlah bon', list.length, 'Periode', tgl.length ? `${tgl[0]} s/d ${tgl.at(-1)}` : ''],
+    [],
+    ['Tanggal', 'ID bon', 'Supplier', 'Kontak supplier', 'No PO', 'No surat jalan', 'Kode barang', 'Nama barang', 'Jumlah', 'Satuan',
+      'Harga satuan', 'Total', 'Pajak', 'Masuk stok sebagai', 'Dibaca oleh'],
+  ];
+  for (const b of list) {
+    const head = [b.tanggal, b.id, b.toko || '', b.kontak || '', b.noPO || '', b.noSJ || ''];
+    for (const it of b.items || []) {
+      const harga = +it.harga_satuan || (it.qty ? Math.round((+it.total || 0) / it.qty) : 0);
+      const ke = it.map === '__abaikan' ? 'tidak (bukan stok)' : nama(it.bahanId || it.map) || it.nama_di_bon;
+      rows.push([...head, it.kode_barang || '', it.nama_di_bon, it.qty, it.satuan, harga, Math.round(+it.total || 0), '', ke, b.provider || 'manual']);
+    }
+    rows.push([...head, '', '— TOTAL BON —', '', '', '', Math.round(+b.total || 0), Math.round(+b.pajak || 0), '', b.provider || 'manual']);
+  }
+  const blob = new Blob(['\ufeff' + rows.map(r => r.map(esc).join(',')).join('\r\n')], { type: 'text/csv' });
+  return shareOrDownload(blob, `Audit_Belanja_${dateKey()}.csv`);
+}
+
 export function exportJSON(S, txs, purchases, bons = []) {
   const settings = { ...S, ai: { ...S.ai, pin: '' } }; // PIN Worker tidak ikut backup
   const data = { app: 'pos-bazaar', version: 1, exportedAt: new Date().toISOString(), settings, tx: txs, purchases, bons };
