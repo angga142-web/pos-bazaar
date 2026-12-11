@@ -59,11 +59,13 @@ export const RECEIPT_PROMPT = `Baca struk/nota belanja pada gambar ini (bisa str
 Kembalikan JSON sesuai skema:
 - tanggal: tanggal transaksi format YYYY-MM-DD (kosong "" kalau tidak ada).
 - toko: nama toko/penjual (kosong "" kalau tidak ada). kontak_supplier: telepon/alamat/email toko kalau tertulis.
-- no_po (nomor PO) dan no_surat_jalan (nomor surat jalan / DO) kalau tertulis; kosong "" kalau tidak ada.
+- no_po: nomor PO (bisa tertulis "Customer PO", "PO No", "No. PO"). no_surat_jalan: nomor surat jalan (bisa "No. SJ", "Surat Jalan", "DO", "Delivery Order"). Kosong "" kalau tidak ada.
 - pajak: total PPN/pajak yang tertulis di bon (angka Rupiah), 0 kalau tidak ada. kode_barang per item: kode/SKU/PLU kalau tertulis, kosong kalau tidak.
 - items: setiap baris barang. nama_di_bon persis seperti tertulis; qty angka; satuan apa adanya (kg, g, pack, slop, pcs, btl, dll — kalau tidak tertulis isi "pcs"); harga_satuan dan total dalam Rupiah sebagai angka tanpa titik/koma (contoh 45000).
-- Abaikan baris diskon/pajak/kembalian/tunai sebagai item, tapi total_bon = total akhir yang dibayar (0 kalau tidak ada).
-- Jangan menebak. Kalau angka atau nama tidak terbaca jelas, isi sebisanya dan set tidak_jelas=true.`;
+- Abaikan baris diskon/pajak/kembalian/tunai sebagai item.
+- total_bon = jumlah AKHIR yang dibayar SETELAH pajak & diskon (biasanya "Nilai yang harus dibayar", "Grand total", "Total bayar", "Total").
+  BUKAN subtotal sebelum pajak ("Jumlah harga jual", "Subtotal", "DPP", "Nilai sebelum pajak"). 0 kalau tidak ada.
+- Jangan menebak angka. tidak_jelas=true hanya kalau nama atau angka di baris itu benar-benar tidak terbaca / ragu; baris yang terbaca jelas → false.`;
 
 export const RECIPE_PROMPT = `Baca resep masakan (dari gambar dan/atau teks). Kembalikan JSON sesuai skema:
 - porsi: jumlah porsi yang dihasilkan resep ini kalau disebut (contoh "untuk 20 porsi"), 0 kalau tidak disebut.

@@ -356,6 +356,15 @@ export function porsiDariAturan(items, a) {
   return { porsi: n, teks: `${a.bahan || 'semua bahan'} ${f(total / per)} ${normUnit(a.satuan)} ÷ ${f(a.jumlah)} ${normUnit(a.satuan)} × ${f(a.porsi)} porsi = ${n} porsi`
     + (lewat.length ? ` (tidak dihitung karena bukan satuan berat/volume: ${lewat.join(', ')})` : '') };
 }
+/** isi kemasan dari nama barang, mis. "PASTA SPAGHETTI 500 GR" + bahan (g) → 500; null kalau tidak ada / beda jenis satuan */
+export function packFactor(nama, bahan) {
+  const m = String(nama || '').match(/(\d+(?:[.,]\d+)?)\s*(kg|kilo|gr|grm|gram|g|ml|lt|ltr|liter|l)\b/i);
+  if (!m || !bahan) return null;
+  const u = BASE[normUnit(m[2])], t = BASE[normUnit(bahan.satuan)];
+  if (!u || !t || u[0] !== t[0]) return null;
+  const v = parseFloat(m[1].replace(',', '.')) * u[1] / t[1];
+  return v > 0 ? v : null;
+}
 const UNIT_WORDS = 'g gr gram kg kilo ml l lt liter ltr sdm sdt lembar lbr pcs pc buah bh butir siung slice pack pak sachet btl botol cup tray ons'.split(' ');
 const qtyVal = (s) => { s = s.replace(',', '.'); if (s.includes('/')) { const [a, b] = s.split('/').map(Number); return b ? a / b : 0; } return parseFloat(s) || 0; };
 /** parser resep teks sederhana (tanpa AI): satu bahan per baris */

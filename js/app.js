@@ -489,12 +489,19 @@ async function bonCamera() {
 function mapRow(nama, satuan) {
   const m = C.bestMatch(st.S, nama);
   const row = { map: m.pilih, skor: m.skor, ingat: !!m.ingat, kategori: 'bahan', factor: 1 };
-  setFactor(row, satuan);
+  setFactor(row, satuan, nama);
   return row;
 }
-function setFactor(row, satuan) {
-  const b = bahanById(row.map);
-  row.factor = b ? C.unitFactor(st.S, satuan, b) : 1;
+function setFactor(row, satuan, nama = row.nama_di_bon ?? row.nama) {
+  const b = bahanById(row.map); row.dariNama = false;
+  if (!b) { row.factor = 1; return; }
+  const u = C.normUnit(satuan);
+  // satuan kemasan (PC/pack/...) ke bahan berat/volume: pakai isi di nama barang ("500 GR") sebelum aturan yang diingat
+  if (u && u !== C.normUnit(b.satuan) && !['g', 'kg', 'ml', 'l'].includes(u)) {
+    const p = C.packFactor(nama, b);
+    if (p) { row.factor = p; row.dariNama = true; return; }
+  }
+  row.factor = C.unitFactor(st.S, satuan, b);
 }
 const mapSelect = (attr, row) => `<select ${attr}>${st.S.bahan.map(b => `<option value="${b.id}" ${row.map === b.id ? 'selected' : ''}>${esc(b.nama)} (${esc(b.satuan)})</option>`).join('')}
   <option value="__baru" ${row.map === '__baru' ? 'selected' : ''}>➕ Bahan baru</option><option value="__abaikan" ${row.map === '__abaikan' ? 'selected' : ''}>✕ Abaikan (bukan stok)</option></select>`;
@@ -544,12 +551,13 @@ function reviewSummary() {
     ${+rv.pajak ? `<div class="kv"><span>Pajak</span><b class="num">${fmtRp(rv.pajak)}</b></div>` : ''}
     <div class="kv"><span>Total bon</span><b class="num">${fmtRp(rv.total_bon)}</b></div>
     ${rv.total_bon && Math.abs(sel) >= 1 ? `<div class="warn">⚠ Selisih ${fmtRp(sel)} — cek baris yang terlewat / salah baca</div>` : ''}
+    ${!+rv.pajak && rv.total_bon && Math.abs(sum - rv.total_bon) < 1 ? '<div class="muted">Ada PPN di bon? Isi kolom Pajak dan pastikan Total bon = nilai yang harus dibayar (setelah pajak).</div>' : ''}
     <div class="muted">${masuk.length} baris masuk stok (${fmtRp(masuk.reduce((a, it) => a + (+it.total || 0), 0))})</div>`;
 }
 function renderReview() {
   const rows = rv.items.map((it, i) => {
     const fl = rowFlags(it), b = bahanById(it.map);
-    const stokIn = b && it.factor > 0 ? `→ masuk ${fmtNum(it.qty * it.factor)} ${esc(b.satuan)}` : '';
+    const stokIn = b && it.factor > 0 ? `→ masuk ${fmtNum(it.qty * it.factor)} ${esc(b.satuan)}${it.dariNama ? ' (isi dari nama barang)' : ''}` : '';
     return `<div class="rv-row ${fl.length ? 'bad' : ''} ${it.map === '__abaikan' ? 'skip' : ''}" id="rvr${i}">
       <div class="row"><input data-rv="${i}.nama_di_bon" value="${esc(it.nama_di_bon)}" placeholder="Nama di bon"><input data-rv="${i}.kode_barang" value="${esc(it.kode_barang || '')}" placeholder="Kode" style="flex:0 0 84px"><button class="btn-sm" data-x="del" data-i="${i}" style="flex:none">✕</button></div>
       <div class="g4"><label>Qty<input data-rv="${i}.qty" inputmode="decimal" value="${it.qty}"></label><label>Satuan<input data-rv="${i}.satuan" value="${esc(it.satuan)}"></label>
@@ -605,7 +613,7 @@ async function saveReview() {
     if (it.map === '__abaikan') { if (key) S.bonMap[key] = '__abaikan'; return; }
     let b = bahanById(it.map), factor = it.factor;
     if (it.map === '__baru') { b = newBahan(it.nama_di_bon, it.satuan, it.total && it.qty ? it.total / it.qty : it.harga_satuan, it.kategori); factor = 1; }
-    else rememberUnit(it.satuan, b, factor);
+    else if (!it.dariNama) rememberUnit(it.satuan, b, factor); // isi dari nama barang tidak diingat (kemasan lain bisa beda ukuran)
     if (key) S.bonMap[key] = b.id;
     it.bahanId = b.id;
     const qty = it.qty * factor, total = +it.total || it.qty * it.harga_satuan;
@@ -707,7 +715,7 @@ async function saveRecipe() {
     if (it.map === '__abaikan') continue;
     let b = bahanById(it.map), factor = it.factor;
     if (it.map === '__baru') { b = newBahan(it.nama, it.satuan, 0, it.kategori); factor = 1; baru.push(b.nama); }
-    else rememberUnit(it.satuan, b, factor);
+    else if (!it.dariNama) rememberUnit(it.satuan, b, factor); // isi dari nama barang tidak diingat (kemasan lain bisa beda ukuran)
     st.S.bonMap[C.normName(it.nama)] = b.id;
     const qty = Math.round(it.qty * factor / R.porsi * 10000) / 10000;
     const ex = resep.find(r => r.bahanId === b.id);
