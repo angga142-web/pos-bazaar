@@ -183,3 +183,6 @@ textarea { min-height: 120px; }
 .paybtns.float { position: fixed; left: 0; right: 0; z-index: 5; bottom: calc(72px + env(safe-area-inset-bottom)); padding: 6px 10px;
   max-width: 760px; margin: 0 auto; background: linear-gradient(transparent, var(--bg) 30%); }
 .paybtns.float button { box-shadow: 0 4px 14px #0003; }
+/* Stok: porsi yang masih bisa dibuat */
+.kv.porsi { align-items: center; } .kv.porsi small { display: block; font-size: .8rem; color: var(--mute); }
+.kv.porsi .n { flex: none; text-align: right; } .kv.porsi .n b { font-size: 1.3rem; } .kv.porsi .n small { display: inline; }

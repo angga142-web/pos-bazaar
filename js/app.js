@@ -225,7 +225,8 @@ function renderStok() {
   const S = st.S;
   const porsi = S.menu.map(m => {
     const p = C.portionsLeft(S, m, stock);
-    return `<div class="kv"><span><b>${esc(m.nama)}</b>: bisa dibuat <b>${p.n}</b> porsi lagi</span><span class="muted">pembatas: ${esc(bahanById(p.limiter)?.nama || '-')}</span></div>`;
+    return `<div class="kv porsi"><div><b>${esc(m.nama)}</b><small>pembatas: ${esc(bahanById(p.limiter)?.nama || '-')}</small></div>
+      <div class="n"><b>${p.n}</b> <small>porsi lagi</small></div></div>`;
   }).join('');
   const rows = S.bahan.map(b => {
     const s = stock[b.id];
