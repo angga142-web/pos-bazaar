@@ -167,12 +167,14 @@ export function exportBonCSV(S, bons) {
   const tgl = list.map(b => b.tanggal).filter(Boolean);
   const rows = [
     ['TOTAL BELANJA', Math.round(total), 'Total pajak', Math.round(pajak), 'Jumlah bon', list.length, 'Periode', tgl.length ? `${tgl[0]} s/d ${tgl.at(-1)}` : ''],
+    ['Per sumber dana', ...Object.entries(list.reduce((a, b) => { const k = b.sumberDana || '(belum diisi)'; a[k] = (a[k] || 0) + (+b.total || 0); return a; }, {}))
+      .flatMap(([k, v]) => [k, Math.round(v)])],
     [],
-    ['Tanggal', 'ID bon', 'Supplier', 'Kontak supplier', 'No PO', 'No surat jalan', 'Kode barang', 'Nama barang', 'Jumlah', 'Satuan',
+    ['Tanggal', 'ID bon', 'Sumber dana', 'Supplier', 'Kontak supplier', 'No PO', 'No surat jalan', 'Kode barang', 'Nama barang', 'Jumlah', 'Satuan',
       'Harga satuan', 'Total', 'Pajak', 'Masuk stok sebagai', 'Dibaca oleh'],
   ];
   for (const b of list) {
-    const head = [b.tanggal, b.id, b.toko || '', b.kontak || '', b.noPO || '', b.noSJ || ''];
+    const head = [b.tanggal, b.id, b.sumberDana || '', b.toko || '', b.kontak || '', b.noPO || '', b.noSJ || ''];
     for (const it of b.items || []) {
       const harga = +it.harga_satuan || (it.qty ? Math.round((+it.total || 0) / it.qty) : 0);
       const ke = it.map === '__abaikan' ? 'tidak (bukan stok)' : nama(it.bahanId || it.map) || it.nama_di_bon;

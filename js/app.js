@@ -312,6 +312,23 @@ async function simIsi() {
   st.S.adminTerakhir = nama; await saveS(); refresh();
   toast(`Stok simulasi terisi (${plan.length} bahan)`);
 }
+async function startFresh() {
+  const nama = $('#admNama')?.value.trim();
+  if (!nama) return toast('Isi nama admin dulu');
+  const keep = $('#frBon')?.value || '', hapusTx = !!$('#frTx')?.checked;
+  const kb = st.bons.find(b => b.id === keep);
+  const pDel = st.purchases.filter(p => !keep || p.bonId !== keep), bDel = st.bons.filter(b => b.id !== keep);
+  if (!await confirmBox(`<b>Mulai fresh</b> atas nama <b>${esc(nama)}</b>:<br>• stok awal ${st.S.bahan.length} bahan jadi 0<br>• hapus ${pDel.length} stok masuk & ${bDel.length} bon lain
+    <br>• ${kb ? `yang tersisa hanya bon <b>${esc(kb.toko || 'tanpa nama')}</b> (${fmtRp(kb.total)})` : 'tidak ada bon yang disisakan'}${hapusTx ? `<br>• hapus ${st.txs.length} transaksi penjualan` : ''}
+    <br><br>Tidak bisa dibatalkan. Sudah Export JSON (Backup) dulu?`, 'Mulai fresh')) return;
+  for (const p of pDel) await DB.del('purchases', p.id);
+  for (const b of bDel) await DB.del('bons', b.id);
+  st.purchases = st.purchases.filter(p => !pDel.includes(p)); st.bons = st.bons.filter(b => !bDel.includes(b));
+  if (hapusTx) { await DB.clear('tx'); st.txs = []; st.cart = {}; }
+  st.S.bahan.forEach(b => { b.stokAwal = 0; });
+  st.S.adminTerakhir = nama; await saveS(); refresh();
+  toast('Stok dimulai fresh', 3000);
+}
 async function simHapus() {
   const nama = $('#admNama')?.value.trim();
   if (!nama) return toast('Isi nama admin dulu');
@@ -397,7 +414,7 @@ function renderBelanja() {
   const prov = aiLabel();
   const thumbs = bon.photos.map((p, i) => `<div class="ph"><img src="${p.thumb}" alt=""><button data-act="delphoto" data-i="${i}">✕</button></div>`).join('');
   const hist = [...st.bons].sort((a, b) => b.ts - a.ts).map(b => `<div class="bon"><div class="thumbs">${(b.thumbs || []).slice(0, 3).map(t => `<img src="${t}" alt="">`).join('')}</div>
-      <div style="flex:1"><b>${esc(b.toko || 'Tanpa nama toko')}</b><br><span class="muted">${esc(b.tanggal)} · ${b.nMasuk} masuk stok / ${b.items.length} baris · ${esc(AI.PROVIDER_LABEL[b.provider] || 'manual')}</span></div>
+      <div style="flex:1"><b>${esc(b.toko || 'Tanpa nama toko')}</b><br><span class="muted">${esc(b.tanggal)} · ${b.nMasuk} masuk stok / ${b.items.length} baris · ${esc(AI.PROVIDER_LABEL[b.provider] || 'manual')}${b.sumberDana ? ` · dana: ${esc(b.sumberDana)}` : ''}</span></div>
       <b class="num">${fmtRp(b.total)}</b></div>`).join('');
   $('#v-belanja').innerHTML = `<h2>Foto bon belanja</h2><div class="card">
       <div class="grid2"><button class="btn-p" data-act="boncam">📷 Foto bon</button><input type="file" accept="image/*" capture="environment" id="bonCam" hidden>
@@ -525,6 +542,7 @@ function rememberUnit(satuan, bahan, factor) {
 async function openReview(data, provider, thumbs = bon.photos.map(p => p.thumb), urut = '', gagal = '') {
   rv = { tanggal: data.tanggal || todayKey(), toko: data.toko || '', total_bon: data.total_bon || 0, provider, urut, gagal,
     kontak: data.kontak_supplier || '', no_po: data.no_po || '', no_sj: data.no_surat_jalan || '', pajak: data.pajak || 0,
+    sumber: st.S.sumberTerakhir || '',
     thumbs,
     items: data.items.map(it => ({ ...it, ...mapRow(it.nama_di_bon, it.satuan) })) };
   if (!rv.items.length) rv.items.push(blankBonRow());
@@ -600,6 +618,8 @@ function renderReview() {
     ${rv.gagal ? `<p class="warn">Foto ini gagal dibaca (${esc(rv.gagal)}). Isi manual, atau Batal untuk lanjut ke bon berikutnya.</p>` : ''}
     ${rv.thumbs.length ? `<div class="phs">${rv.thumbs.map(t => `<div class="ph"><img src="${t}" alt=""></div>`).join('')}</div>` : ''}
     <div class="grid2"><label class="f">Tanggal bon<input type="date" data-rvh="tanggal" value="${esc(rv.tanggal)}"></label><label class="f">Supplier / toko<input data-rvh="toko" value="${esc(rv.toko)}"></label></div>
+    <label class="f">Sumber dana (wajib)<input data-rvh="sumber" value="${esc(rv.sumber)}" placeholder="mis. Kas bazar / Dana pribadi Angga" autocomplete="off"></label>
+    ${(st.S.sumberDana || []).length ? `<div class="chips sd">${st.S.sumberDana.map(d => `<button type="button" data-x="sd" data-v="${esc(d)}" class="${d === rv.sumber ? 'on' : ''}">${esc(d)}</button>`).join('')}</div>` : ''}
     <label class="f">Kontak supplier<input data-rvh="kontak" value="${esc(rv.kontak)}" placeholder="telepon / alamat"></label>
     <div class="grid2"><label class="f">No PO<input data-rvh="no_po" value="${esc(rv.no_po)}"></label><label class="f">No surat jalan<input data-rvh="no_sj" value="${esc(rv.no_sj)}"></label></div>
     <div class="grid2"><label class="f">Total bon (Rp)<input data-rvh="total_bon" inputmode="numeric" value="${rv.total_bon}"></label><label class="f">Pajak (Rp)<input data-rvh="pajak" inputmode="numeric" value="${rv.pajak}"></label></div>
@@ -631,11 +651,14 @@ function renderReview() {
     if (x === 'del') { rv.items.splice(+e.target.closest('[data-x]').dataset.i, 1); return renderReview(); }
     if (x === 'add') { rv.items.push(blankBonRow()); return renderReview(); }
     if (x === 'simpan') return saveReview();
+    if (x === 'sd') { rv.sumber = e.target.closest('[data-x]').dataset.v; return renderReview(); }
   };
 }
 async function saveReview() {
   const bad = rv.items.findIndex(it => it.map !== '__abaikan' && (!(it.qty > 0) || (bahanById(it.map) && !(it.factor > 0)) || (it.map === '__baru' && !it.nama_di_bon.trim())));
   if (bad >= 0) { $(`#rvr${bad}`)?.scrollIntoView({ block: 'center' }); return toast(`Baris ${bad + 1}: lengkapi qty / nama / konversi satuan`, 3500); }
+  const sumber = rv.sumber.trim();
+  if (!sumber) { $('[data-rvh="sumber"]')?.focus(); return toast('Isi sumber dana dulu', 3000); }
   const S = st.S, now = Date.now(), bonId = C.newId('BON'), rows = [];
   rv.items.forEach((it, k) => {
     const key = C.normName(it.nama_di_bon);
@@ -647,14 +670,17 @@ async function saveReview() {
     it.bahanId = b.id;
     const qty = it.qty * factor, total = +it.total || it.qty * it.harga_satuan;
     rows.push({ id: C.newId('P'), ts: now + k, tanggal: rv.tanggal || todayKey(), toko: rv.toko, namaDiBon: it.nama_di_bon,
-      bahanId: b.id, qty, satuan: b.satuan, hargaSatuan: qty ? total / qty : 0, total, bonId });
+      bahanId: b.id, qty, satuan: b.satuan, hargaSatuan: qty ? total / qty : 0, total, bonId, sumberDana: sumber });
   });
   for (const p of rows) { await DB.put('purchases', p); st.purchases.push(p); }
   const rec = { id: bonId, ts: now, tanggal: rv.tanggal, toko: rv.toko, total: rv.total_bon || rv.items.reduce((a, it) => a + (+it.total || 0), 0),
-    kontak: rv.kontak.trim(), noPO: rv.no_po.trim(), noSJ: rv.no_sj.trim(), pajak: +rv.pajak || 0,
+    kontak: rv.kontak.trim(), noPO: rv.no_po.trim(), noSJ: rv.no_sj.trim(), pajak: +rv.pajak || 0, sumberDana: sumber,
     nMasuk: rows.length, provider: rv.provider, thumbs: rv.thumbs,
     items: rv.items.map(({ nama_di_bon, kode_barang, qty, satuan, harga_satuan, total, map, factor, bahanId }) => ({ nama_di_bon, kode_barang: kode_barang || '', qty, satuan, harga_satuan, total, map, factor, bahanId: bahanId || '' })) };
   await DB.put('bons', rec); st.bons.push(rec);
+  S.sumberDana = S.sumberDana || [];
+  if (!S.sumberDana.some(d => d.toLowerCase() === sumber.toLowerCase())) S.sumberDana.push(sumber); // diingat jadi pilihan berikutnya
+  S.sumberTerakhir = sumber;
   await saveS(); rv = null; closeModal(); refresh();
   toast(`Stok bertambah dari ${rows.length} baris bon`, 3000);
   if (!nextQueued()) { bon.photos = []; renderBelanja(); }
@@ -866,12 +892,19 @@ function renderAtur() {
     qris: { ic: '📱', t: 'QRIS Statis', d: S.qris ? 'terpasang' : 'belum ada', h: `<div class="card">${S.qris ? `<img src="${S.qris}" style="max-width:220px;display:block;margin:0 auto 8px">` : '<p class="muted">Belum ada gambar.</p>'}
       <label class="btn" style="display:flex;align-items:center;justify-content:center">Upload gambar QRIS<input type="file" accept="image/*" id="qrisFile" hidden></label>
       ${S.qris ? '<button class="btn-sm" data-act="delqris" style="margin-top:8px">Hapus gambar</button>' : ''}</div>` },
-    admin: { ic: '🛠️', t: 'Admin', d: simRows().length ? 'stok simulasi aktif' : 'simulasi stok', h: `<div class="card">
-      <h3>Simulasi stok</h3><p class="muted">Isi semua bahan sampai cukup untuk target porsi tiap menu, supaya kasir bisa langsung dicoba.
+    admin: { ic: '🛠️', t: 'Admin', d: simRows().length ? 'stok simulasi aktif' : 'simulasi & reset stok', h: `<div class="card">
+      <label class="f">Nama admin (wajib untuk semua aksi di halaman ini)<input id="admNama" value="${esc(S.adminTerakhir || '')}" placeholder="mis. Angga" autocomplete="off"></label></div>
+      <div class="card"><h3>Simulasi stok</h3><p class="muted">Isi semua bahan sampai cukup untuk target porsi tiap menu, supaya kasir bisa langsung dicoba.
       Tercatat sebagai stok masuk "SIMULASI" atas nama admin, dan bisa dihapus sekaligus.</p>
-      <label class="f">Nama admin (wajib)<input id="admNama" value="${esc(S.adminTerakhir || '')}" placeholder="mis. Angga" autocomplete="off"></label>
       <button class="btn-p" data-act="simisi" style="width:100%">Isi stok simulasi</button>
-      ${simRows().length ? `${simWarn()}<button data-act="simhapus" style="width:100%">Hapus stok simulasi</button>` : ''}</div>` },
+      ${simRows().length ? `${simWarn()}<button data-act="simhapus" style="width:100%">Hapus stok simulasi</button>` : ''}</div>
+      <div class="card"><h3>Mulai fresh</h3><p class="muted">Stok awal semua bahan jadi 0 dan semua stok masuk dihapus (manual, simulasi, bon lain), kecuali bon yang dipilih.</p>
+      ${st.bons.length ? `<label class="f">Simpan hanya stok dari bon<select id="frBon">${[...st.bons].sort((a, b) => b.ts - a.ts).map(b =>
+        `<option value="${b.id}">${esc(b.toko || 'Tanpa nama')} · ${esc(b.tanggal)} · ${fmtRp(b.total)}</option>`).join('')}<option value="">(tidak ada — kosongkan semua)</option></select></label>` : ''}
+      ${st.txs.length ? `<label class="chk"><input type="checkbox" id="frTx"><span>Hapus juga semua transaksi penjualan (${st.txs.length} trx, mis. uji coba)</span></label>` : ''}
+      <button data-act="fresh" style="width:100%;color:var(--red)">Mulai fresh</button></div>
+      ${(S.sumberDana || []).length ? `<div class="card"><h3>Sumber dana tersimpan</h3>${S.sumberDana.map((d, i) =>
+        `<div class="kv"><span>${esc(d)}</span><button class="btn-sm" data-act="delsd" data-i="${i}" style="flex:none">✕</button></div>`).join('')}</div>` : ''}` },
     backup: { ic: '💾', t: 'Backup & Reset', d: 'export / import', h: `<div class="card"><button data-act="json" style="width:100%">Export JSON</button>
       <label class="btn" style="display:flex;align-items:center;justify-content:center;margin-top:8px">Import JSON<input type="file" accept="application/json,.json" id="importFile" hidden></label>
       <button data-act="reset" style="width:100%;margin-top:8px;color:var(--red)">Reset semua data</button>
@@ -1009,6 +1042,8 @@ document.addEventListener('click', async (e) => {
       }
       case 'simisi': return simIsi();
       case 'simhapus': return simHapus();
+      case 'fresh': return startFresh();
+      case 'delsd': st.S.sumberDana.splice(i, 1); await saveS(); return renderAtur();
       case 'tesollama': return testOllama();
       case 'tesworker': return testWorker();
       case 'blepick': { const n = await PR.bleChoose(); toast('Terhubung: ' + n); return renderAtur(); }
