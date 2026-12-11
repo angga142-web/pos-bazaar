@@ -605,7 +605,8 @@ function renderBelanja() {
   const thumbs = bon.photos.map((p, i) => `<div class="ph"><img src="${p.thumb}" alt=""><button data-act="delphoto" data-i="${i}">✕</button></div>`).join('');
   const hist = [...st.bons].sort((a, b) => b.ts - a.ts).map(b => `<div class="bon"><div class="thumbs" ${(b.thumbs || []).length ? `data-act="bonfoto" data-id="${b.id}" role="button" aria-label="Lihat foto bon"` : ''}>${(b.thumbs || []).slice(0, 3).map(t => `<img src="${t}" alt="">`).join('')}</div>
       <div style="flex:1"><b>${esc(b.toko || 'Tanpa nama toko')}</b><br><span class="muted">${esc(b.tanggal)} · ${b.nMasuk} masuk stok / ${b.items.length} baris · ${esc(AI.PROVIDER_LABEL[b.provider] || 'manual')}${b.sumberDana ? ` · dana: ${esc(b.sumberDana)}` : ''}</span>
-        <br><button class="btn-sm" data-act="bonsd" data-id="${b.id}" style="margin-top:4px;${b.sumberDana ? '' : 'color:var(--red)'}">${b.sumberDana ? '✎ Ubah sumber dana' : '⚠ Isi sumber dana'}</button></div>
+        <br><button class="btn-sm" data-act="bonsd" data-id="${b.id}" style="margin-top:4px;${b.sumberDana ? '' : 'color:var(--red)'}">${b.sumberDana ? '✎ Ubah sumber dana' : '⚠ Isi sumber dana'}</button>
+        <button class="btn-sm" data-act="bondel" data-id="${b.id}" style="margin-top:4px;color:var(--red)">🗑 Hapus bon</button></div>
       <b class="num">${fmtRp(b.total)}</b></div>`).join('');
   $('#v-belanja').innerHTML = `<div class="subhead"><button class="btn-sm" data-act="belanjaback">← Pengaturan</button><h2>🧾 Belanja (bon)</h2></div>
     <h3>Foto bon belanja</h3><div class="card">
@@ -758,6 +759,17 @@ function rememberUnit(satuan, bahan, factor) {
   if (f && f !== C.normUnit(bahan.satuan) && factor > 0) st.S.konversi[`${f}>${bahan.id}`] = factor;
 }
 
+/** hapus bon + semua stok masuk dari bon itu (mis. bon di-upload ulang, supaya tidak dobel) */
+async function hapusBon(id) {
+  const b = st.bons.find(x => x.id === id), ps = st.purchases.filter(p => p.bonId === id);
+  const isi = ps.slice(0, 6).map(p => `${esc(bahanById(p.bahanId)?.nama || p.namaDiBon || '?')} −${fmtNum(p.qty)} ${esc(p.satuan || '')}`).join('<br>');
+  if (!await confirmBox(`<b>Hapus bon ${esc(b.toko || 'tanpa nama')}</b> (${esc(b.tanggal || '')}, ${fmtRp(b.total)})?<br><br>
+    Stok masuk dari bon ini (${ps.length} baris) ikut dihapus:<br><small>${isi}${ps.length > 6 ? '<br>…' : ''}</small><br><br>Tidak bisa dibatalkan.`, 'Hapus bon')) return;
+  for (const p of ps) await DB.del('purchases', p.id);
+  await DB.del('bons', id);
+  st.purchases = st.purchases.filter(p => p.bonId !== id); st.bons = st.bons.filter(x => x.id !== id);
+  refresh(); toast('Bon & stoknya dihapus', 3000);
+}
 /** foto bon fullscreen + download (bon lama hanya punya thumbnail kecil) */
 function bonFotoViewer(id) {
   const b = st.bons.find(x => x.id === id), full = (b.fotos || []).length > 0, list = full ? b.fotos : b.thumbs || [];
@@ -929,6 +941,12 @@ async function saveReview() {
   if (bad >= 0) { $(`#rvr${bad}`)?.scrollIntoView({ block: 'center' }); return toast(`Baris ${bad + 1}: lengkapi qty / nama / konversi satuan`, 3500); }
   const sumber = rv.sumber.trim();
   if (!sumber) { $('[data-rvh="sumber"]')?.focus(); return toast('Isi sumber dana dulu', 3000); }
+  // bon yang sama sudah pernah disimpan? (toko + tanggal + total sama, atau no PO / surat jalan sama)
+  const tot = rv.total_bon || rv.items.reduce((a, it) => a + netTotal(it), 0), nt = C.normName(rv.toko);
+  const dobel = st.bons.find(b => (rv.no_po.trim() && b.noPO === rv.no_po.trim()) || (rv.no_sj.trim() && b.noSJ === rv.no_sj.trim())
+    || (nt && C.normName(b.toko) === nt && b.tanggal === rv.tanggal && Math.abs((+b.total || 0) - tot) < 1));
+  if (dobel && !await confirmBox(`⚠ Sepertinya bon ini <b>sudah pernah disimpan</b>: ${esc(dobel.toko || '')} · ${esc(dobel.tanggal || '')} · ${fmtRp(dobel.total)}.
+    <br><br>Kalau disimpan lagi, stok terhitung dobel. Hapus bon lama dulu di Riwayat bon kalau mau ganti.`, 'Tetap simpan')) return renderReview();
   const S = st.S, now = Date.now(), bonId = C.newId('BON'), rows = [];
   rv.items.forEach((it, k) => {
     const key = C.normName(it.nama_di_bon);
@@ -1317,6 +1335,7 @@ document.addEventListener('click', async (e) => {
       case 'boncsv': return exportBonCSV(st.S, st.bons);
       case 'bonsd': return bonSumberModal(id);
       case 'fixbahan': return fixBahanModal(id);
+      case 'bondel': return hapusBon(id);
       case 'bonfoto': return bonFotoViewer(id);
       case 'bgreview': if (rv) return toast('Selesaikan review bon yang sedang dibuka dulu'); return nextQueued();
       case 'bgstop': if (await confirmBox('Batalkan baca bon yang sedang berjalan? (bon yang sudah selesai tetap bisa direview)', 'Batalkan')) bg.ctrl?.abort(); return;
