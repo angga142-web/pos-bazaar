@@ -119,9 +119,9 @@ Urutan provider diatur di **Pengaturan → Baca foto (AI)** (utama + fallback ot
 
 ### A. Ollama di PC (gratis, utama)
 
-1. Install [Ollama](https://ollama.com) di PC, lalu unduh model vision:
+1. Install [Ollama](https://ollama.com) di PC. Model vision default (sudah terpasang di PC ini; di PC lain unduh dulu):
    ```
-   ollama pull qwen2.5vl:7b
+   ollama pull qwen3-vl:8b-instruct-q4_K_M
    ```
 2. Izinkan halaman GitHub Pages memanggil Ollama — set environment variable (Windows: *Edit the system environment variables*):
    ```
@@ -134,7 +134,7 @@ Urutan provider diatur di **Pengaturan → Baca foto (AI)** (utama + fallback ot
    tailscale serve --bg 11434
    ```
    Alamatnya terlihat di `tailscale serve status`, mis. `https://nama-pc.tailXXXX.ts.net`.
-5. Di POS: Pengaturan → Baca foto (AI) → **Base URL** = alamat itu, Model `qwen2.5vl:7b`, Timeout 180 → **Tes koneksi Ollama**
+5. Di POS: Pengaturan → Baca foto (AI) → **Base URL** = alamat itu, Model `qwen3-vl:8b-instruct-q4_K_M`, Timeout 180 → **Tes koneksi Ollama**
    (akan memperingatkan kalau model belum di-pull).
 
 PC harus menyala & Tailscale aktif di HP selama bazar. Satu foto bon ±20–90 detik tergantung GPU.

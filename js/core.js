@@ -41,7 +41,7 @@ export function seedSettings(today = dateKey()) {
     booth: { model: 'flat', flat: 0, persen: 0, dasar: 'semua', dibayarDiMuka: true, deposit: 0, depositKembali: false, lain: [] },
     jamBuka: '10:00', jamTutup: '21:00', targetHarian: 5600000, tampilTarget: true, impasOverride: 0,
     printer: { jalur: 'ble', autoFallback: true, lebar: 32, autoPrint: true, tiketDapur: false, logo: '' },
-    ai: { provider: 'ollama', autoFallback: true, ollamaUrl: '', ollamaModel: 'qwen2.5vl:7b', timeout: 180, workerUrl: '', pin: '' },
+    ai: { provider: 'ollama', autoFallback: true, ollamaUrl: '', ollamaModel: 'qwen3-vl:8b-instruct-q4_K_M', timeout: 180, workerUrl: '', pin: '' },
     bonMap: {}, konversi: {},
     bahan: [
       B('daging', 'Daging giling', 'g', 7500, 90),
