@@ -513,12 +513,13 @@ async function simHapus() {
 /** hutang per sumber dana = total bon dari sumber itu − pembayaran tercatat */
 function hutangList() {
   const S = st.S, ex = S.danaBukanHutang || [], bayar = S.bayarHutang || [], per = {};
-  const add = (k, f, rp) => { per[k] = per[k] || { belanja: 0, booth: 0 }; per[k][f] += rp; };
+  const add = (k, f, rp) => { per[k] = per[k] || { belanja: 0, booth: 0, kas: 0 }; per[k][f] += rp; };
   for (const b of st.bons) add(b.sumberDana || '(belum diisi)', 'belanja', +b.total || 0);
   const booth = C.boothFlatTotal(S) + C.lainTotal(S); // sewa flat (× hari bila per hari) + biaya lain penyelenggara
   if (booth > 0) add(S.booth.sumberDana || '(sumber dana booth belum diisi)', 'booth', booth);
+  for (const k of S.kasKecil || []) add(k.sumber || '(belum diisi)', 'kas', +k.rp || 0);
   return Object.entries(per).map(([nama, x]) => {
-    const total = x.belanja + x.booth, dibayar = bayar.filter(p => p.sumber === nama).reduce((a, p) => a + p.rp, 0);
+    const total = x.belanja + x.booth + x.kas, dibayar = bayar.filter(p => p.sumber === nama).reduce((a, p) => a + p.rp, 0);
     return { nama, ...x, total, dibayar, sisa: Math.max(0, total - dibayar), bukan: ex.includes(nama) };
   });
 }
@@ -535,13 +536,13 @@ function renderTarget() {
     <div class="card"><h3>Sisa hutang</h3>
       <div class="kv"><span>Harus dibayar</span><b class="num ${sisa ? 'red' : 'green'}" style="font-size:1.6rem">${fmtRp(sisa)}</b></div>
       ${hl.length ? hl.map(h => `<div class="hut ${h.bukan ? 'skip' : ''}"><div class="kv"><b>${esc(h.nama)}</b><b class="num">${h.bukan ? '—' : fmtRp(h.sisa)}</b></div>
-        <div class="muted" style="font-size:.8rem">${[h.belanja ? `belanja ${fmtRp(h.belanja)}` : '', h.booth ? `sewa booth ${fmtRp(h.booth)}` : ''].filter(Boolean).join(' + ')} · dibayar ${fmtRp(h.dibayar)}</div>
+        <div class="muted" style="font-size:.8rem">${[h.belanja ? `belanja ${fmtRp(h.belanja)}` : '', h.booth ? `sewa booth ${fmtRp(h.booth)}` : '', h.kas ? `kas kecil ${fmtRp(h.kas)}` : ''].filter(Boolean).join(' + ')} · dibayar ${fmtRp(h.dibayar)}</div>
         <div class="row"><label class="chk" style="flex:1"><input type="checkbox" data-bh="${esc(h.nama)}" ${h.bukan ? 'checked' : ''}><span>Bukan hutang</span></label>
         ${!h.bukan && h.sisa > 0 ? `<button class="btn-sm" data-act="bayarhutang" data-v="${esc(h.nama)}" style="flex:none">+ Bayar</button>` : ''}</div></div>`).join('')
         : '<p class="muted">Belum ada bon belanja.</p>'}
       ${bayar.length ? `<h3>Riwayat pembayaran</h3>${bayar.map((p, i) => `<div class="kv"><span>${esc(p.tanggal)} · ${esc(p.sumber)}</span>
         <span class="num">${p.bukti ? `<button class="btn-sm" data-act="lihatbukti" data-v="bayar:${i}">📎</button> ` : ''}${fmtRp(p.rp)} <button class="btn-sm" data-act="delbayar" data-i="${i}">✕</button></span></div>`).join('')}` : ''}
-      <p class="muted">Hutang = bon belanja + sewa booth & biaya lain, per sumber dana, dikurangi pembayaran. Bagi hasil % tidak termasuk. Omzet terkumpul: ${fmtRp(all.omzet)}.</p></div>`;
+      <p class="muted">Hutang = bon belanja + sewa booth & biaya lain + kas kecil, per sumber dana, dikurangi pembayaran. Bagi hasil % tidak termasuk. Omzet terkumpul: ${fmtRp(all.omzet)}.</p></div>`;
 }
 function bayarModal(nama) {
   const h = hutangList().find(x => x.nama === nama);
@@ -562,6 +563,41 @@ function bayarModal(nama) {
     const rp = parseNum($('#byRp').value); if (!(rp > 0)) return toast('Isi jumlah dibayar');
     (st.S.bayarHutang = st.S.bayarHutang || []).push({ sumber: nama, rp, tanggal: $('#byTgl').value || todayKey(), ts: Date.now(), ...(bukti ? { bukti } : {}) });
     await saveS(); closeModal(); renderTarget(); toast('Pembayaran tercatat');
+  };
+}
+
+/** kas kecil masuk: jumlah, sumber uang (centang satu), foto bukti transfer */
+function kasKecilModal() {
+  const L = st.S.sumberDana || [];
+  const m = modal(`<h3>+ Kas kecil</h3>
+    <div class="grid2"><label class="f">Jumlah (Rp)<input id="kkRp" inputmode="numeric"></label><label class="f">Tanggal<input id="kkTgl" type="date" value="${todayKey()}"></label></div>
+    <div class="f">Sumber uang (centang satu)</div>
+    ${L.map(d => `<label class="chk"><input type="checkbox" data-kksd value="${esc(d)}"><span>${esc(d)}</span></label>`).join('')}
+    <label class="f">${L.length ? 'Atau sumber lain' : 'Sumber uang'}<input id="kkLain" autocomplete="off" placeholder="mis. Transfer Angga"></label>
+    <label class="f">Keterangan (opsional)<input id="kkKet" autocomplete="off" placeholder="mis. modal kembalian"></label>
+    <label class="btn" style="display:flex;align-items:center;justify-content:center;margin-bottom:8px">📎 Upload foto bukti transfer<input type="file" accept="image/*" id="kkBukti" hidden></label>
+    <div class="phs" id="kkPh"></div>
+    <div class="row"><button data-x="batal">Batal</button><button class="btn-p" data-x="ok">Simpan</button></div>`);
+  let bukti = '';
+  const cks = [...m.querySelectorAll('[data-kksd]')];
+  cks.forEach(c => { c.onchange = () => { if (c.checked) { cks.forEach(o => { if (o !== c) o.checked = false; }); $('#kkLain', m).value = ''; } }; });
+  $('#kkLain', m).oninput = (e) => { if (e.target.value.trim()) cks.forEach(o => { o.checked = false; }); };
+  $('#kkBukti', m).onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try { bukti = await fileToDataURL(f, 1400, 'image/jpeg'); $('#kkPh', m).innerHTML = `<div class="ph"><img src="${bukti}" alt=""></div>`; } catch (err) { toast(err.message); }
+  };
+  m.querySelector('.sheet').onclick = async (e) => {
+    const x = e.target.closest('[data-x]')?.dataset.x; if (!x) return;
+    if (x === 'batal') return closeModal();
+    const rp = parseNum($('#kkRp', m).value), sumber = cks.find(c => c.checked)?.value || $('#kkLain', m).value.trim();
+    const tanggal = $('#kkTgl', m).value || todayKey(), ket = $('#kkKet', m).value.trim(); // dibaca sebelum confirmBox (modal diganti)
+    if (!(rp > 0)) return toast('Isi jumlah kas kecil');
+    if (!sumber) return toast('Centang / isi sumber uang');
+    if (!bukti && !await confirmBox('Simpan tanpa foto bukti transfer?', 'Simpan')) return kasKecilModal();
+    const S = st.S;
+    (S.kasKecil = S.kasKecil || []).push({ id: C.newId('KK'), rp, tanggal, sumber, ket, ts: Date.now(), ...(bukti ? { bukti } : {}) });
+    if (!L.some(d => d.toLowerCase() === sumber.toLowerCase())) (S.sumberDana = L).push(sumber); // diingat jadi pilihan
+    await saveS(); closeModal(); renderAtur(); toast(`Kas kecil ${fmtRp(rp)} tercatat`);
   };
 }
 
@@ -1222,10 +1258,18 @@ function renderAtur() {
     profil: { ic: '🏪', t: 'Profil & Acara', d: S.profil.nama || '-', h: `<div class="card">
       ${inp('profil.nama', S.profil.nama, 'text', 'Nama usaha')}${inp('profil.info', S.profil.info, 'text', 'Info stand / IG')}${inp('profil.footer', S.profil.footer, 'text', 'Footer struk')}</div>
       <h2>Acara</h2><div class="card"><div class="grid2">${inp('tanggalMulai', S.tanggalMulai, 'date', 'Tanggal hari 1')}${inp('jumlahHari', S.jumlahHari, 'number', 'Jumlah hari')}</div>
-      ${inp('kasOperasional', S.kasOperasional, 'number', 'Kas operasional awal (Rp)')}</div>` },
+      ${(S.kasKecil || []).length ? `<div class="kv"><span>Kas operasional awal</span><b class="num">${fmtRp(C.kasKecilTotal(S))}</b></div><p class="muted">= total kas kecil, atur di 💰 Keuangan.</p>`
+        : `${inp('kasOperasional', S.kasOperasional, 'number', 'Kas operasional awal (Rp)')}<p class="muted">Atau isi kas kecil per transfer (dengan sumber & bukti) di 💰 Keuangan.</p>`}</div>` },
     menu: { ic: '🍝', t: 'Menu & Resep', d: `${S.menu.length} menu`, h: `<p class="muted">3 menu teratas tampil besar di Kasir, sisanya jadi daftar kecil di bawahnya.</p>${menus}
       <button data-act="addmenu" style="width:100%">+ Menu baru</button>` },
     belanja: { ic: '🧾', t: 'Belanja (bon)', d: `${st.bons.length} bon`, h: '' },
+    keuangan: { ic: '💰', t: 'Keuangan', d: (S.kasKecil || []).length ? `kas kecil ${fmtRp(C.kasKecilTotal(S))}` : 'kas kecil', h: `<div class="card"><h3>Kas kecil</h3>
+      <div class="kv"><span>Total kas kecil</span><b class="num" style="font-size:1.3rem">${fmtRp(C.kasKecilTotal(S))}</b></div>
+      ${(S.kasKecil || []).map((k, i) => `<div class="kv"><span>${esc(k.tanggal)} · <b>${esc(k.sumber)}</b>${k.ket ? `<br><span class="muted">${esc(k.ket)}</span>` : ''}</span>
+        <span class="num">${k.bukti ? `<button class="btn-sm" data-act="lihatbukti" data-v="kas:${i}">📎</button> ` : '<span class="muted" style="font-size:.75rem">tanpa bukti</span> '}${fmtRp(k.rp)} <button class="btn-sm" data-act="delkas" data-i="${i}">✕</button></span></div>`).join('')
+        || '<p class="muted">Belum ada. Kas operasional awal masih pakai angka di Profil & Acara.</p>'}
+      <button class="btn-p" data-act="addkas" style="width:100%;margin-top:8px">+ Tambah kas kecil</button>
+      <p class="muted">Total kas kecil jadi kas operasional awal di neraca, dan tercatat sebagai hutang ke sumber uangnya (centang "Bukan hutang" di tab Target kalau uang sendiri).</p></div>` },
     bahan: { ic: '🥫', t: 'Bahan', d: `${S.bahan.length} bahan`, h: `${bahan}<button data-act="addbahan" style="width:100%">+ Bahan baru</button>` },
     biaya: { ic: '💸', t: 'Biaya & Booth', d: `booth ${fmtShort(r.booth)}`, h: `<div class="card"><div class="grid2">${inp('ops.gas', S.ops.gas, 'number', 'Gas & listrik (Rp)')}${inp('ops.tenaga', S.ops.tenaga, 'number', 'Tenaga (Rp)')}</div>
       <h3>Sewa booth</h3>
@@ -1464,7 +1508,11 @@ document.addEventListener('click', async (e) => {
       case 'simopen': st.aturSub = 'admin'; history.pushState({ atur: 'admin' }, ''); return showView('atur'); // Kasir → Pengaturan › Admin
       case 'belanjaback': return history.state?.belanja ? history.back() : showView('atur');
       case 'bayarhutang': return bayarModal(b.dataset.v);
-      case 'lihatbukti': { const [k, j] = b.dataset.v.split(':'), src = k === 'booth' ? st.S.booth.bukti[+j] : st.S.bayarHutang[+j].bukti;
+      case 'addkas': return kasKecilModal();
+      case 'delkas': { const k = st.S.kasKecil[+b.dataset.i];
+        if (!await confirmBox(`Hapus kas kecil ${fmtRp(k.rp)} dari ${esc(k.sumber)} (${esc(k.tanggal)})?`, 'Hapus')) return;
+        st.S.kasKecil.splice(+b.dataset.i, 1); await saveS(); return renderAtur(); }
+      case 'lihatbukti': { const [k, j] = b.dataset.v.split(':'), src = k === 'booth' ? st.S.booth.bukti[+j] : k === 'kas' ? st.S.kasKecil[+j].bukti : st.S.bayarHutang[+j].bukti;
         const m = modal(`<img src="${src}" alt="" style="width:100%;border-radius:8px"><div class="row"><button data-x="tutup">Tutup</button></div>`);
         m.querySelector('[data-x="tutup"]').onclick = closeModal; return; }
       case 'delbukti': if (!await confirmBox('Hapus bukti bayar ini?', 'Hapus')) return;

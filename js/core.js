@@ -195,6 +195,8 @@ export function report(settings, txs, filter = 'all') {
     txQris: ok.filter(t => t.metode === 'qris') };
 }
 
+/** total kas kecil yang sudah diisi (menu Keuangan) */
+export const kasKecilTotal = (S) => (S.kasKecil || []).reduce((a, k) => a + (+k.rp || 0), 0);
 export function balance(settings, txs, purchases) {
   const stock = computeStock(settings, txs, purchases);
   let persBahan = 0, persKemasan = 0, persAkhir = 0;
@@ -203,7 +205,7 @@ export function balance(settings, txs, purchases) {
     if (b.kategori === 'kemasan') persKemasan += v; else persBahan += v;
     persAkhir += stock[b.id].nilai;
   }
-  const kasOps = +settings.kasOperasional || 0;
+  const kasOps = (settings.kasKecil || []).length ? kasKecilTotal(settings) : +settings.kasOperasional || 0; // kas kecil (menu Keuangan) menggantikan angka manual
   const depositAwal = +settings.booth.deposit || 0, kembali = !!settings.booth.depositKembali;
   const modal = kasOps + persKemasan + persBahan + depositAwal;
   const r = report(settings, txs, 'all'), bo = r.boothDetail;
