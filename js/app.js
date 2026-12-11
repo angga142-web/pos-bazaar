@@ -40,7 +40,14 @@ const todayKey = () => C.dateKey();
 function refresh() {
   stock = C.computeStock(st.S, st.txs, st.purchases);
   renderTop();
-  ({ kasir: renderKasir, stok: renderStok, belanja: renderBelanja, laporan: renderLaporan, atur: renderAtur })[st.view]();
+  ({ kasir: renderKasir, stok: renderStok, belanja: renderBelanja, target: renderTarget, laporan: renderLaporan, atur: renderAtur })[st.view]();
+}
+/** tampilkan satu view; navKey = tombol nav yang menyala */
+function showView(view, navKey = view) {
+  st.view = view;
+  document.querySelectorAll('[data-nav]').forEach(x => x.classList.toggle('on', x.dataset.nav === navKey));
+  document.querySelectorAll('.view').forEach(v => { v.hidden = v.id !== 'v-' + view; });
+  refresh(); window.scrollTo(0, 0);
 }
 
 function renderTop() {
@@ -340,6 +347,52 @@ async function simHapus() {
   toast('Stok simulasi dihapus');
 }
 
+// ---------- TARGET: event, target sales, sisa hutang ----------
+/** hutang per sumber dana = total bon dari sumber itu − pembayaran tercatat */
+function hutangList() {
+  const S = st.S, ex = S.danaBukanHutang || [], bayar = S.bayarHutang || [], per = {};
+  for (const b of st.bons) { const k = b.sumberDana || '(belum diisi)'; per[k] = (per[k] || 0) + (+b.total || 0); }
+  return Object.entries(per).map(([nama, total]) => {
+    const dibayar = bayar.filter(p => p.sumber === nama).reduce((a, p) => a + p.rp, 0);
+    return { nama, total, dibayar, sisa: Math.max(0, total - dibayar), bukan: ex.includes(nama) };
+  });
+}
+function renderTarget() {
+  const S = st.S, all = C.report(S, st.txs, 'all'), hi = C.dayIndex(todayKey(), S.tanggalMulai), aktif = hi >= 1 && hi <= S.jumlahHari;
+  const today = aktif ? C.report(S, st.txs, String(hi)).omzet : 0, tTot = (+S.targetHarian || 0) * S.jumlahHari;
+  const pct = (a, b) => b ? Math.min(100, Math.round(a / b * 100)) : 0;
+  const hl = hutangList(), sisa = hl.filter(h => !h.bukan).reduce((a, h) => a + h.sisa, 0), bayar = S.bayarHutang || [];
+  $('#v-target').innerHTML = `<div class="card"><label class="f">Nama event<input data-k="event" data-t="text" value="${esc(S.event || '')}" placeholder="mis. Bazaar Natal"></label>
+      <div class="muted">${esc(S.tanggalMulai)} · ${S.jumlahHari} hari${aktif ? ` · sekarang Hari ${hi}` : ''}</div></div>
+    <div class="card"><h3>Target sales</h3>${inp('targetHarian', S.targetHarian, 'number', 'Target per hari (Rp)')}
+      <div class="kv"><span>${aktif ? `Hari ini (Hari ${hi})` : 'Hari ini'}</span><b class="num">${fmtRp(today)} / ${fmtRp(S.targetHarian)}</b></div><div class="prog"><i style="width:${pct(today, S.targetHarian)}%"></i></div>
+      <div class="kv"><span>Total event</span><b class="num">${fmtRp(all.omzet)} / ${fmtRp(tTot)}</b></div><div class="prog"><i style="width:${pct(all.omzet, tTot)}%"></i></div></div>
+    <div class="card"><h3>Sisa hutang</h3>
+      <div class="kv"><span>Harus dibayar</span><b class="num ${sisa ? 'red' : 'green'}" style="font-size:1.6rem">${fmtRp(sisa)}</b></div>
+      ${hl.length ? hl.map(h => `<div class="hut ${h.bukan ? 'skip' : ''}"><div class="kv"><b>${esc(h.nama)}</b><b class="num">${h.bukan ? '—' : fmtRp(h.sisa)}</b></div>
+        <div class="muted" style="font-size:.8rem">belanja ${fmtRp(h.total)} · dibayar ${fmtRp(h.dibayar)}</div>
+        <div class="row"><label class="chk" style="flex:1"><input type="checkbox" data-bh="${esc(h.nama)}" ${h.bukan ? 'checked' : ''}><span>Bukan hutang</span></label>
+        ${!h.bukan && h.sisa > 0 ? `<button class="btn-sm" data-act="bayarhutang" data-v="${esc(h.nama)}" style="flex:none">+ Bayar</button>` : ''}</div></div>`).join('')
+        : '<p class="muted">Belum ada bon belanja.</p>'}
+      ${bayar.length ? `<h3>Riwayat pembayaran</h3>${bayar.map((p, i) => `<div class="kv"><span>${esc(p.tanggal)} · ${esc(p.sumber)}</span>
+        <span class="num">${fmtRp(p.rp)} <button class="btn-sm" data-act="delbayar" data-i="${i}">✕</button></span></div>`).join('')}` : ''}
+      <p class="muted">Hutang = total bon per sumber dana dikurangi pembayaran. Omzet terkumpul: ${fmtRp(all.omzet)}.</p></div>`;
+}
+function bayarModal(nama) {
+  const h = hutangList().find(x => x.nama === nama);
+  const m = modal(`<h3>Bayar hutang · ${esc(nama)}</h3><p class="muted">Sisa ${fmtRp(h.sisa)}</p>
+    <label class="f">Jumlah dibayar (Rp)<input id="byRp" inputmode="numeric" value="${h.sisa}"></label>
+    <label class="f">Tanggal<input id="byTgl" type="date" value="${todayKey()}"></label>
+    <div class="row"><button data-x="batal">Batal</button><button class="btn-p" data-x="ok">Simpan</button></div>`);
+  m.querySelector('.sheet').onclick = async (e) => {
+    const x = e.target.closest('[data-x]')?.dataset.x; if (!x) return;
+    if (x === 'batal') return closeModal();
+    const rp = parseNum($('#byRp').value); if (!(rp > 0)) return toast('Isi jumlah dibayar');
+    (st.S.bayarHutang = st.S.bayarHutang || []).push({ sumber: nama, rp, tanggal: $('#byTgl').value || todayKey(), ts: Date.now() });
+    await saveS(); closeModal(); renderTarget(); toast('Pembayaran tercatat');
+  };
+}
+
 // ---------- LAPORAN ----------
 function renderLaporan() {
   const S = st.S, f = st.filter, r = C.report(S, st.txs, f);
@@ -353,13 +406,12 @@ function renderLaporan() {
       <span class="num" style="flex:1">${t.tanggal.slice(5)} ${C.timeStr(t.ts)} · <span class="muted">${t.id}</span></span><b class="num">${fmtRp(t.total)}</b></label>`).join('');
   const nr = C.balance(S, st.txs, st.purchases), a = nr.awal, z = nr.akhir, bd = r.boothDetail;
   const dasarLbl = { semua: 'omzet', qris: 'omzet QRIS', tunai: 'omzet tunai' };
-  const days = [...Array(S.jumlahHari)].map((_, i) => C.report(S, st.txs, String(i + 1)).boothDetail);
-  const setoran = days.map((d, i) => kv(`Hari ${i + 1}`, fmtRp(d.setoran), 'sub')).join('');
   const jam = (t) => t ? C.timeStr(t) : '—';
-  const tgt = C.targetPerDay(S, st.txs, st.purchases).map(d => `<div class="tday"><b>Hari ${d.hari}</b>
-      ${kv('Omzet / target utama', `${fmtShort(d.omzet)} / ${fmtShort(d.utama, false)} (${d.utama ? Math.round(d.omzet / d.utama * 100) : 0}%)`)}
+  const hariIni = C.dayIndex(todayKey(), S.tanggalMulai);
+  const tgt = C.targetPerDay(S, st.txs, st.purchases).map(d => `<details class="tday" ${d.hari === hariIni ? 'open' : ''}>
+      <summary><b>Hari ${d.hari}</b> · omzet ${fmtShort(d.omzet)} / ${fmtShort(d.utama, false)} (${d.utama ? Math.round(d.omzet / d.utama * 100) : 0}%)</summary>
       ${kv('Target impas', fmtShort(d.impas))}${kv('Jam impas tercapai', jam(d.jamImpas))}${kv('Jam target utama tercapai', jam(d.jamUtama))}
-      ${d.menus.map(m => kv(esc(m.nama), `${m.sold} / ${m.target} porsi ${m.sold >= m.target && m.target ? '✓' : ''}`, 'sub')).join('')}</div>`).join('');
+      ${d.menus.map(m => kv(esc(m.nama), `${m.sold} / ${m.target} porsi ${m.sold >= m.target && m.target ? '✓' : ''}`, 'sub')).join('')}</details>`).join('');
   // ringkasan laba-rugi dibuat padat: rincian jadi satu baris kecil di bawah tiap pos (muat 1 layar HP)
   const det = (arr) => `<div class="det">${arr.join(' · ')}</div>`;
   $('#v-laporan').innerHTML = `${simWarn()}<div class="chips">${chips}</div>
@@ -373,9 +425,6 @@ function renderLaporan() {
       ${det([`Sewa flat${S.booth.model === 'perHari' ? ' (per hari)' : ''} ${fmtRp(bd.flat)}`, `Bagi hasil ${fmtNum(bd.pct * 100, 1)}% dari ${dasarLbl[S.booth.dasar]} ${fmtRp(bd.bagiHasil)}`, `Lain ${fmtRp(bd.lain)}`])}
       ${kv('Laba bersih', `<span class="${r.labaBersih < 0 ? 'red' : 'green'}">${fmtRp(r.labaBersih)}</span>`, 'b lb')}</div>
     <div class="card">${kv(`QRIS (${r.nQris})`, fmtRp(r.qris))}${kv(`Tunai (${r.nTunai})`, fmtRp(r.tunai))}</div>
-    <h2>Estimasi setoran ke penyelenggara</h2>
-    <div class="card">${setoran}${kv('Total', fmtRp(days.reduce((x, d) => x + d.setoran, 0)), 'b')}
-      <p class="muted">${S.booth.dibayarDiMuka ? 'Sewa flat & biaya lain sudah dibayar di muka — setoran = bagi hasil.' : 'Termasuk sewa flat & biaya lain (belum dibayar).'}</p></div>
     <h2>Target vs realisasi</h2><div class="card">${tgt}</div>
     <h2>Rekonsiliasi QRIS</h2>
     <div class="card">${rek || '<p class="muted">Tidak ada transaksi QRIS.</p>'}
@@ -417,7 +466,8 @@ function renderBelanja() {
       <div style="flex:1"><b>${esc(b.toko || 'Tanpa nama toko')}</b><br><span class="muted">${esc(b.tanggal)} · ${b.nMasuk} masuk stok / ${b.items.length} baris · ${esc(AI.PROVIDER_LABEL[b.provider] || 'manual')}${b.sumberDana ? ` · dana: ${esc(b.sumberDana)}` : ''}</span>
         <br><button class="btn-sm" data-act="bonsd" data-id="${b.id}" style="margin-top:4px;${b.sumberDana ? '' : 'color:var(--red)'}">${b.sumberDana ? '✎ Ubah sumber dana' : '⚠ Isi sumber dana'}</button></div>
       <b class="num">${fmtRp(b.total)}</b></div>`).join('');
-  $('#v-belanja').innerHTML = `<h2>Foto bon belanja</h2><div class="card">
+  $('#v-belanja').innerHTML = `<div class="subhead"><button class="btn-sm" data-act="belanjaback">← Pengaturan</button><h2>🧾 Belanja (bon)</h2></div>
+    <h3>Foto bon belanja</h3><div class="card">
       <div class="grid2"><button class="btn-p" data-act="boncam">📷 Foto bon</button><input type="file" accept="image/*" capture="environment" id="bonCam" hidden>
         <label class="btn lbtn">🖼 Galeri<input type="file" accept="image/*" multiple id="bonGal" hidden></label></div>
       <p class="muted">Bisa pilih beberapa foto sekaligus dari Galeri, atau foto berkali-kali. Tiap foto dibaca sebagai bon sendiri.</p>
@@ -425,7 +475,7 @@ function renderBelanja() {
       ${bon.photos.length > 1 ? `<label class="chk"><input type="checkbox" id="bonGabung" ${bon.gabung ? 'checked' : ''}><span>Gabung jadi 1 bon (bon panjang difoto per bagian)</span></label>` : ''}
       <button class="btn-g" data-act="bonproc" style="width:100%;margin-top:10px" ${bon.photos.length ? '' : 'disabled'}>${
         bon.photos.length > 1 && !bon.gabung ? `Baca ${bon.photos.length} bon` : `Baca bon (${bon.photos.length} foto)`}</button>
-      ${prov ? `<p class="muted">Dibaca oleh: ${esc(prov)}</p>` : '<p class="warn">Isi dulu Pengaturan → Baca foto (AI).</p>'}
+      ${prov ? `<p class="muted">Dibaca oleh: ${esc(prov)}</p>` : '<p class="warn">Isi dulu Pengaturan → Setting AI Seraya.</p>'}
       <button data-act="bonmanual" style="width:100%">Isi bon manual (tanpa AI)</button></div>
     <h2>Riwayat bon</h2><div class="card">
       ${st.bons.length ? `<button data-act="boncsv" style="width:100%;margin-bottom:8px">⬇ CSV audit belanja (${st.bons.length} bon · ${fmtRp(st.bons.reduce((a, b) => a + (+b.total || 0), 0))})</button>` : ''}
@@ -861,6 +911,7 @@ function renderAtur() {
       ${inp('kasOperasional', S.kasOperasional, 'number', 'Kas operasional awal (Rp)')}</div>` },
     menu: { ic: '🍝', t: 'Menu & Resep', d: `${S.menu.length} menu`, h: `<p class="muted">3 menu teratas tampil besar di Kasir, sisanya jadi daftar kecil di bawahnya.</p>${menus}
       <button data-act="addmenu" style="width:100%">+ Menu baru</button>` },
+    belanja: { ic: '🧾', t: 'Belanja (bon)', d: `${st.bons.length} bon`, h: '' },
     bahan: { ic: '🥫', t: 'Bahan', d: `${S.bahan.length} bahan`, h: `${bahan}<button data-act="addbahan" style="width:100%">+ Bahan baru</button>` },
     biaya: { ic: '💸', t: 'Biaya & Booth', d: `booth ${fmtShort(r.booth)}`, h: `<div class="card"><div class="grid2">${inp('ops.gas', S.ops.gas, 'number', 'Gas & listrik (Rp)')}${inp('ops.tenaga', S.ops.tenaga, 'number', 'Tenaga (Rp)')}</div>
       <h3>Sewa booth</h3>
@@ -882,7 +933,7 @@ function renderAtur() {
       ${inp('impasOverride', S.impasOverride || '', 'number', `Target impas per hari (kosong = otomatis ${fmtRp(C.impasAuto(S, st.purchases))})`)}
       ${chk('tampilTarget', S.tampilTarget, 'Tampilkan banner target di Kasir')}
       <p class="muted">Target porsi per hari diatur di tiap menu. Impas = (modal belanja + gas + tenaga + sewa flat + biaya lain) ÷ jumlah hari ÷ (1 − % bagi hasil).</p></div>` },
-    printer: { ic: '🖨️', t: 'Printer Struk', d: PR.bleName() || (P.jalur === 'rawbt' ? 'RawBT' : 'belum dipilih'), h: `<div class="card">
+    printer: { ic: '🖨️', t: 'Setting Printer', d: PR.bleName() || (P.jalur === 'rawbt' ? 'RawBT' : 'belum dipilih'), h: `<div class="card">
       ${sel('printer.jalur', P.jalur, { ble: 'Bluetooth BLE (Web Bluetooth)', rawbt: 'RawBT (Bluetooth Classic)' }, 'Jalur')}
       ${chk('printer.autoFallback', P.autoFallback, 'Auto-fallback ke RawBT kalau BLE gagal')}
       ${sel('printer.lebar', P.lebar, { 32: '58 mm (32 karakter)', 48: '80 mm (48 karakter)' }, 'Lebar kertas', 'num')}
@@ -897,7 +948,7 @@ function renderAtur() {
         ${P.logo ? '<button data-act="dellogo">Hapus logo</button>' : ''}</div>
       <p class="muted">RawBT: untuk printer Bluetooth Classic (non-BLE). Install <a href="${PR.RAWBT_PLAY}" target="_blank" rel="noopener">RawBT di Play Store</a>,
         pair printer di Bluetooth Android, pilih printer di RawBT, lalu pilih jalur RawBT di sini.</p></div>` },
-    ai: { ic: '🤖', t: 'Baca Foto AI', d: S.ai.ollamaUrl || S.ai.workerUrl ? (S.ai.provider === 'worker' ? 'Claude' : 'Ollama') : 'belum diisi', h: `<div class="card">
+    ai: { ic: '🤖', t: 'Setting AI Seraya', d: S.ai.ollamaUrl || S.ai.workerUrl ? (S.ai.provider === 'worker' ? 'Claude' : 'Ollama') : 'belum diisi', h: `<div class="card">
       ${sel('ai.provider', S.ai.provider, { ollama: 'Ollama di PC (utama)', worker: 'Claude via Worker (utama)' }, 'Provider utama')}
       ${chk('ai.autoFallback', S.ai.autoFallback, 'Fallback otomatis ke provider lain kalau gagal')}
       <h3>Ollama di PC (lewat Tailscale)</h3>
@@ -963,6 +1014,7 @@ async function onSettingChange(el) {
     const open = [...document.querySelectorAll('#v-atur details')].map(d => d.open);
     renderAtur(); document.querySelectorAll('#v-atur details').forEach((d, i) => { d.open = open[i]; });
   }
+  if (st.view === 'target') renderTarget();
   toast('Tersimpan', 1000);
 }
 
@@ -1053,14 +1105,14 @@ document.addEventListener('click', async (e) => {
       case 'bonsd': return bonSumberModal(id);
       case 'bonmanual': bon.photos = []; return openReview({ tanggal: '', toko: '', total_bon: 0, items: [] }, 'manual');
       case 'resepai': return recipeInput(i);
-      case 'aturopen': st.aturSub = id; history.pushState({ atur: id }, ''); renderAtur(); return window.scrollTo(0, 0);
+      case 'aturopen': if (id === 'belanja') { history.pushState({ belanja: 1 }, ''); return showView('belanja', 'atur'); }
+        st.aturSub = id; history.pushState({ atur: id }, ''); renderAtur(); return window.scrollTo(0, 0);
       case 'aturback': return history.state?.atur ? history.back() : (st.aturSub = null, renderAtur());
-      case 'simopen': { // Kasir → Pengaturan › Admin
-        st.view = 'atur'; st.aturSub = 'admin'; history.pushState({ atur: 'admin' }, '');
-        document.querySelectorAll('[data-nav]').forEach(x => x.classList.toggle('on', x.dataset.nav === 'atur'));
-        document.querySelectorAll('.view').forEach(v => { v.hidden = v.id !== 'v-atur'; });
-        refresh(); return window.scrollTo(0, 0);
-      }
+      case 'simopen': st.aturSub = 'admin'; history.pushState({ atur: 'admin' }, ''); return showView('atur'); // Kasir → Pengaturan › Admin
+      case 'belanjaback': return history.state?.belanja ? history.back() : showView('atur');
+      case 'bayarhutang': return bayarModal(b.dataset.v);
+      case 'delbayar': if (!await confirmBox('Hapus catatan pembayaran ini?', 'Hapus')) return;
+        st.S.bayarHutang.splice(i, 1); await saveS(); return renderTarget();
       case 'simisi': return simIsi();
       case 'simhapus': return simHapus();
       case 'fresh': return startFresh();
@@ -1111,6 +1163,11 @@ document.addEventListener('click', async (e) => {
 document.addEventListener('change', async (e) => {
   const el = e.target;
   if (el.dataset.k) return onSettingChange(el);
+  if (el.dataset.bh !== undefined) { // sumber dana bukan hutang (mis. kas sendiri)
+    const ex = st.S.danaBukanHutang = st.S.danaBukanHutang || [], k = el.dataset.bh;
+    if (el.checked) ex.push(k); else ex.splice(ex.indexOf(k), 1);
+    await saveS(); return renderTarget();
+  }
   if (el.dataset.cocok) {
     const t = st.txs.find(x => x.id === el.dataset.cocok); t.cocok = el.checked; await DB.put('tx', t); return renderLaporan();
   }
@@ -1144,7 +1201,7 @@ document.addEventListener('change', async (e) => {
 });
 
 // tombol Back Android: dari sub-menu Pengaturan kembali ke grid ikon
-window.addEventListener('popstate', () => { if (st.aturSub) { st.aturSub = null; if (st.view === 'atur') { renderAtur(); window.scrollTo(0, 0); } } });
+window.addEventListener('popstate', () => { if (st.view === 'belanja') { st.aturSub = null; return showView('atur'); } if (st.aturSub) { st.aturSub = null; if (st.view === 'atur') { renderAtur(); window.scrollTo(0, 0); } } });
 window.addEventListener('online', renderTop);
 window.addEventListener('offline', renderTop);
 

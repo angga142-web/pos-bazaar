@@ -129,7 +129,7 @@ export async function runAI(S, kind, { images = [], text = '' }, { signal, onSta
   const order = cfg.provider === 'worker' ? ['worker', 'ollama'] : ['ollama', 'worker'];
   const configured = (p) => p === 'ollama' ? !!trimUrl(cfg.ollamaUrl) : !!trimUrl(cfg.workerUrl);
   const list = (cfg.autoFallback ? order : order.slice(0, 1)).filter(configured);
-  if (!list.length) throw new Error('Belum ada provider AI yang diisi (Pengaturan → Baca foto AI)');
+  if (!list.length) throw new Error('Belum ada provider AI yang diisi (Pengaturan → Setting AI Seraya)');
   const errors = [];
   for (const p of list) {
     try {

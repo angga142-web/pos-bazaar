@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#b3261e">
   <title>POS Bazaar Pasta</title>
   <link rel="manifest" href="./manifest.webmanifest">
@@ -16,13 +16,14 @@
     <section id="v-kasir" class="view"></section>
     <section id="v-stok" class="view" hidden></section>
     <section id="v-belanja" class="view" hidden></section>
+    <section id="v-target" class="view" hidden></section>
     <section id="v-laporan" class="view" hidden></section>
     <section id="v-atur" class="view" hidden></section>
   </main>
   <nav id="nav">
     <button data-nav="kasir" class="on">🛒<span>Kasir</span></button>
     <button data-nav="stok">📦<span>Stok</span></button>
-    <button data-nav="belanja">🧾<span>Belanja</span></button>
+    <button data-nav="target">🎯<span>Target</span></button>
     <button data-nav="laporan">📊<span>Laporan</span></button>
     <button data-nav="atur">⚙️<span>Pengaturan</span></button>
   </nav>

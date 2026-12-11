@@ -43,7 +43,7 @@ Semua path relatif (`./…`) sehingga jalan di subfolder `https://<user>.github.
    Di bagian yang sama: **sewa booth** (model, nominal/persen, dasar persen, dibayar di muka, deposit, biaya lain penyelenggara).
 6. **QRIS statis**: upload foto/screenshot QRIS.
 7. **Target sales**: jam buka–tutup, target utama per hari, target porsi per menu per hari (di tiap menu), impas (otomatis / override).
-8. **Printer struk**: pilih jalur, lebar kertas, **Hubungkan BLE** → **Tes print** (lihat bagian Printer di bawah).
+8. **Setting Printer**: pilih jalur, lebar kertas, **Hubungkan BLE** → **Tes print** (lihat bagian Printer di bawah).
 9. Lakukan 1–2 transaksi tes → Void → cek stok kembali. (Atau Reset setelah tes.)
 
 ## Cara pakai singkat
@@ -87,7 +87,7 @@ ESC/POS 58 mm (32 karakter) atau 80 mm (48 karakter). Karakter non-ASCII diganti
 
 **Jalur 1 — Bluetooth BLE (Web Bluetooth, Chrome Android):**
 1. Nyalakan Bluetooth + Lokasi di HP, nyalakan printer.
-2. Pengaturan → Printer struk → **Hubungkan BLE** → pilih printer dari daftar.
+2. Pengaturan → Setting Printer → **Hubungkan BLE** → pilih printer dari daftar.
 3. **Tes print**. Printer diingat; kalau putus, aplikasi mencoba menyambung ulang otomatis.
    Kalau setelah aplikasi ditutup printer tidak tersambung lagi, tekan **Hubungkan BLE** sekali lagi.
 
@@ -115,7 +115,7 @@ Riwayat bon (dengan thumbnail) ada di bawahnya. Tanpa AI: **Isi bon manual**.
 Qty dibagi jumlah porsi. "Ganti bahan resep lama" mempertahankan kemasan (tray, sfork, …). Bahan baru dibuat dengan stok 0 & harga 0 —
 isi stok awal & harganya di Pengaturan → Bahan.
 
-Urutan provider diatur di **Pengaturan → Baca foto (AI)** (utama + fallback otomatis). URL & PIN hanya disimpan di HP, PIN tidak ikut Export JSON.
+Urutan provider diatur di **Pengaturan → Setting AI Seraya** (utama + fallback otomatis). URL & PIN hanya disimpan di HP, PIN tidak ikut Export JSON.
 
 ### A. Ollama di PC (gratis, utama)
 
@@ -135,7 +135,7 @@ Urutan provider diatur di **Pengaturan → Baca foto (AI)** (utama + fallback ot
    ```
    Pakai port sendiri (1234) supaya tidak menimpa layanan lain yang sudah di-serve di port 443.
    Alamatnya mis. `https://nama-pc.tailXXXX.ts.net:1234` (lihat `tailscale serve status`).
-5. Di POS: Pengaturan → Baca foto (AI) → **Base URL** = alamat itu, Model `qwen3-vl:8b-instruct-q4_K_M`, Timeout 180 → **Tes koneksi Ollama**.
+5. Di POS: Pengaturan → Setting AI Seraya → **Base URL** = alamat itu, Model `qwen3-vl:8b-instruct-q4_K_M`, Timeout 180 → **Tes koneksi Ollama**.
    Pertama kali, Chrome di HP menanyakan izin **akses perangkat di jaringan lokal** → pilih **Izinkan**
    (kalau terlanjur ditolak: ikon gembok di address bar → Setelan situs → Akses jaringan lokal → Izinkan).
 
