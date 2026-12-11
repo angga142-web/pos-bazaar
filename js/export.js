@@ -69,9 +69,9 @@ export async function buildWorkbook(S, txs, purchases) {
     if (t.status === 'void') for (const u of t.usage) if (nameOf[u.bahanId]) wsU.addRow([t.id + ' (void)', nameOf[u.bahanId], -u.qty, -u.nilai]);
   }
   // 4b. Koreksi stok manual (siapa, kapan, alasan)
-  const wsK = sheet(wb, 'Koreksi Stok', ['Waktu', 'Admin', 'Bahan', 'Selisih', 'Nilai', 'Sebelum', 'Sesudah', 'Alasan'], [20, 14, 26, 11, 14, 11, 11, 30]);
+  const wsK = sheet(wb, 'Koreksi Stok', ['Waktu', 'Admin', 'Bahan', 'Selisih', 'Nilai', 'Stok sebelum', 'Stok sesudah', 'Alasan', 'Harga sebelum', 'Harga sesudah'], [20, 14, 26, 11, 14, 12, 12, 30, 13, 13]);
   for (const p of [...purchases].filter(p => p.koreksi && nameOf[p.bahanId]).sort((a, b) => a.ts - b.ts))
-    wsK.addRow([stampStr(p.ts), p.admin || '', nameOf[p.bahanId], +p.qty, +p.total, +p.sebelum, +p.sesudah, p.alasan || '']);
+    wsK.addRow([stampStr(p.ts), p.admin || '', nameOf[p.bahanId], +p.qty, +p.total, +p.sebelum, +p.sesudah, p.alasan || '', p.hargaSebelum ?? '', p.hargaSesudah ?? '']);
   // Bahan rows
   S.bahan.forEach((b, i) => {
     const r = i + 2, s = stock[b.id];
@@ -142,7 +142,7 @@ export async function buildWorkbook(S, txs, purchases) {
 
   // Format Rupiah
   const fmt = (ws, cols) => cols.forEach(c => { ws.getColumn(c).numFmt = RP; });
-  fmt(wsB, [7, 8, 9]); fmt(wsP, [7, 8]); fmt(wsK, [5]); fmt(wsJ, [4, 6]); fmt(wsU, [4]); fmt(wsR, [2, 3, 4, 5, 6, 7, 8, 9, 10]); fmt(wsN, [2]);
+  fmt(wsB, [7, 8, 9]); fmt(wsP, [7, 8]); fmt(wsK, [5, 9, 10]); fmt(wsJ, [4, 6]); fmt(wsU, [4]); fmt(wsR, [2, 3, 4, 5, 6, 7, 8, 9, 10]); fmt(wsN, [2]);
   wsB.getColumn(7).numFmt = '"Rp"#,##0.00';
   [3, 4, 5, 6].forEach(c => { wsB.getColumn(c).numFmt = '#,##0.##'; });
   wsU.getColumn(3).numFmt = '#,##0.##';

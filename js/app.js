@@ -254,13 +254,14 @@ function renderStok() {
     const s = stock[b.id];
     return `<tr class="${s.low ? 'low' : ''} ${cek[b.id] ? 'cek' : ''}"><td><button class="lnk" data-act="fixbahan" data-id="${b.id}">${esc(b.nama)}${s.low ? ' ⚠' : ''}${cek[b.id] ? ' 🔧' : ''}</button>${cek[b.id] ? `<small class="cekm">${esc(cek[b.id])}</small>` : ''}</td><td class="n"><b>${fmtNum(s.sisa)}</b></td><td>${esc(b.satuan)}</td>
       <td class="n">${fmtNum(s.awal)}</td><td class="n">${fmtNum(s.masuk)}${s.koreksi ? `<br><small class="muted">kor ${s.koreksi > 0 ? '+' : ''}${fmtNum(s.koreksi)}</small>` : ''}</td><td class="n">${fmtNum(s.terpakai)}</td><td class="n">${fmtPrice(s.avg)}</td><td class="n">${fmtRp(s.nilai)}</td>
-      <td><button class="btn-sm" data-act="addstock" data-id="${b.id}">+ Stok</button> <button class="btn-sm" data-act="koreksi" data-id="${b.id}">± Koreksi</button></td></tr>`;
+      <td style="white-space:nowrap"><button class="btn-sm" data-act="addstock" data-id="${b.id}">+ Stok</button> <button class="btn-sm" data-act="koreksi" data-id="${b.id}">✎ Edit stok/harga</button></td></tr>`;
   }).join('');
   const lows = S.bahan.filter(b => stock[b.id].low);
   const nilai = S.bahan.reduce((a, b) => a + stock[b.id].nilai, 0);
   const kor = st.purchases.filter(p => p.koreksi).sort((a, b) => b.ts - a.ts).map(p =>
-    `<div class="kv"><span>${esc(p.tanggal)} ${C.timeStr(p.ts)} · <b>${esc(bahanById(p.bahanId)?.nama || p.bahanId)}</b> ${fmtNum(p.sebelum)} → ${fmtNum(p.sesudah)} ${esc(p.satuan || '')}
-      (${p.qty > 0 ? '+' : ''}${fmtNum(p.qty)})<br><span class="muted">oleh <b>${esc(p.admin || '?')}</b> · ${esc(p.alasan || '')}</span></span><span class="num ${p.total < 0 ? 'red' : ''}">${fmtRp(p.total)}</span></div>`).join('');
+    `<div class="kv"><span>${esc(p.tanggal)} ${C.timeStr(p.ts)} · <b>${esc(bahanById(p.bahanId)?.nama || p.bahanId)}</b>
+      ${Math.abs(p.qty) > 1e-9 ? `stok ${fmtNum(p.sebelum)} → ${fmtNum(p.sesudah)} ${esc(p.satuan || '')} (${p.qty > 0 ? '+' : ''}${fmtNum(p.qty)})` : ''}
+      ${p.hargaSebelum != null && Math.abs(p.hargaSesudah - p.hargaSebelum) > 1e-9 ? ` · harga ${fmtPrice(p.hargaSebelum)} → ${fmtPrice(p.hargaSesudah)}` : ''}<br><span class="muted">oleh <b>${esc(p.admin || '?')}</b> · ${esc(p.alasan || '')}</span></span><span class="num ${p.total < 0 ? 'red' : ''}">${fmtRp(p.total)}</span></div>`).join('');
   const masuk = [...st.purchases].filter(p => !p.koreksi).sort((a, b) => b.ts - a.ts).slice(0, 15).map(p =>
     `<div class="kv"><span>${esc(p.tanggal)} · ${esc(bahanById(p.bahanId)?.nama || p.bahanId)} +${fmtNum(p.qty)} ${esc(p.satuan || '')}<br><span class="muted">${esc(p.toko || '')}</span></span><span class="num">${fmtRp(p.total)}</span></div>`).join('');
   $('#v-stok').innerHTML = `${simWarn()}<h2>Porsi yang masih bisa dibuat</h2><div class="card">${porsi}</div>
@@ -269,7 +270,7 @@ function renderStok() {
     ${nCek ? `<div class="warn">🔧 ${nCek} bahan perlu dicek (satuan aneh / nama dari bon). Ketuk nama bahan untuk perbaiki.</div>` : '<p class="muted">Ketuk nama bahan untuk ganti nama, satuan, gabung, atau hapus.</p>'}
     <div class="tbl-wrap"><table><thead><tr><th>Bahan</th><th class="n">Sisa</th><th>Sat.</th><th class="n">Awal</th><th class="n">Masuk</th><th class="n">Terpakai</th><th class="n">Harga rata²</th><th class="n">Nilai sisa</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
     <h2>Stok masuk terakhir</h2><div class="card">${masuk || '<p class="muted">Belum ada.</p>'}</div>
-    <h2>Riwayat koreksi stok manual</h2><div class="card">${kor || '<p class="muted">Belum ada. Pakai tombol ± Koreksi kalau stok fisik beda dengan sistem.</p>'}</div>`;
+    <h2>Riwayat edit stok / harga</h2><div class="card">${kor || '<p class="muted">Belum ada. Pakai tombol ✎ Edit stok/harga kalau stok fisik atau harga beda dengan sistem.</p>'}</div>`;
 }
 
 /** alasan bahan perlu dicek, '' kalau wajar */
@@ -373,37 +374,45 @@ async function konversiBahan(dari, ke, n, satuanBaru) {
 const ALASAN_KOREKSI = ['Hitung ulang (stok opname)', 'Rusak / basi', 'Tumpah / jatuh', 'Salah input'];
 function koreksiModal(id) {
   const b = bahanById(id), s = stock[id];
-  const m = modal(`<h3>± Koreksi stok: ${esc(b.nama)}</h3>
-    <p class="muted">Sisa di sistem <b>${fmtNum(s.sisa)} ${esc(b.satuan)}</b> · harga rata-rata ${fmtPrice(s.avg)}/${esc(b.satuan)}.
-      Isi jumlah hasil hitung fisik; selisihnya dicatat sebagai koreksi (bukan belanja).</p>
-    <label class="f">Stok fisik sebenarnya (${esc(b.satuan)})<input id="kfis" inputmode="decimal"></label>
+  const isi = (v) => String(Math.round(v * 100) / 100).replace('.', ','); // koma desimal: "1.850" dibaca ribuan oleh parseNum
+  const m = modal(`<h3>✎ Edit stok / harga: ${esc(b.nama)}</h3>
+    <p class="muted">Di sistem: sisa <b>${fmtNum(s.sisa)} ${esc(b.satuan)}</b> · harga rata-rata <b>${fmtPrice(s.avg)}/${esc(b.satuan)}</b>.
+      Ubah yang perlu saja; perubahan dicatat sebagai koreksi atas nama admin (bukan belanja).</p>
+    <div class="grid2"><label class="f">Stok fisik (${esc(b.satuan)})<input id="kfis" inputmode="decimal" value="${isi(s.sisa)}"></label>
+      <label class="f">Harga per ${esc(b.satuan)}<input id="kh" inputmode="decimal" value="${isi(s.avg)}"></label></div>
     <p class="muted" id="kdel"></p>
     <label class="f">Alasan (wajib)<input id="kal" autocomplete="off"></label>
     <div class="chips sd">${ALASAN_KOREKSI.map(a => `<button type="button" data-x="al" data-v="${esc(a)}">${esc(a)}</button>`).join('')}</div>
     <label class="f">Nama admin (wajib)<input id="kadm" value="${esc(st.S.adminTerakhir || '')}" placeholder="mis. Angga" autocomplete="off"></label>
-    <div class="row"><button data-x="batal">Batal</button><button class="btn-p" data-x="ok">Simpan koreksi</button></div>`);
-  const fis = () => { const v = $('#kfis', m).value.trim(); return v === '' ? null : parseNum(v); };
-  $('#kfis', m).oninput = () => {
-    const f = fis(), d = f === null ? 0 : f - s.sisa;
-    $('#kdel', m).innerHTML = f === null ? '' : Math.abs(d) < 1e-9 ? 'Sama dengan sistem — tidak ada selisih.'
-      : `Selisih <b class="${d < 0 ? 'red' : 'green'}">${d > 0 ? '+' : ''}${fmtNum(d)} ${esc(b.satuan)}</b> · nilai ${fmtRp(Math.round(d * s.avg))}`;
+    <div class="row"><button data-x="batal">Batal</button><button class="btn-p" data-x="ok">Simpan</button></div>`);
+  const val = (sel, asal) => { const v = $(sel, m).value.trim(); if (v === '') return null; const n = parseNum(v); return Math.abs(n - Math.round(asal * 100) / 100) < 0.005 ? asal : n; };
+  const hitung = () => {
+    const f = val('#kfis', s.sisa), h = val('#kh', s.avg);
+    if (f === null || h === null) return null;
+    const d = f - s.sisa, total = Math.round(f * h - s.nilai); // nilai baru = stok fisik × harga baru
+    return { f, h, d, total, ubahQty: Math.abs(d) > 1e-9, ubahHarga: Math.abs(h - s.avg) > 1e-9 };
   };
+  const info = () => {
+    const r = hitung();
+    $('#kdel', m).innerHTML = !r ? '' : !r.ubahQty && !r.ubahHarga ? 'Belum ada perubahan.'
+      : `${r.ubahQty ? `Stok <b class="${r.d < 0 ? 'red' : 'green'}">${r.d > 0 ? '+' : ''}${fmtNum(r.d)} ${esc(b.satuan)}</b> · ` : ''}${r.ubahHarga ? `harga ${fmtPrice(s.avg)} → <b>${fmtPrice(r.h)}</b> · ` : ''}nilai persediaan ${r.total > 0 ? '+' : ''}${fmtRp(r.total)}`;
+  };
+  $('#kfis', m).oninput = info; $('#kh', m).oninput = info;
   m.querySelector('.sheet').onclick = async (e) => {
     const el = e.target.closest('[data-x]'), x = el?.dataset.x; if (!x) return;
     if (x === 'batal') return closeModal();
     if (x === 'al') { $('#kal', m).value = el.dataset.v; m.querySelectorAll('[data-x="al"]').forEach(c => c.classList.toggle('on', c === el)); return; }
-    const f = fis(), alasan = $('#kal', m).value.trim(), adm = $('#kadm', m).value.trim();
-    if (f === null || f < 0) return toast('Isi stok fisik (0 atau lebih)');
-    const d = f - s.sisa;
-    if (Math.abs(d) < 1e-9) return toast('Tidak ada selisih');
-    if (!alasan) return toast('Isi alasan koreksi');
+    const r = hitung(), alasan = $('#kal', m).value.trim(), adm = $('#kadm', m).value.trim();
+    if (!r || r.f < 0 || r.h < 0) return toast('Isi stok fisik dan harga (0 atau lebih)');
+    if (!r.ubahQty && !r.ubahHarga) return toast('Tidak ada perubahan');
+    if (!alasan) return toast('Isi alasan');
     if (!adm) return toast('Isi nama admin');
     const now = Date.now();
-    const p = { id: C.newId('K'), ts: now, tanggal: C.dateKey(now), toko: `KOREKSI · ${adm}`, namaDiBon: '', bahanId: id, qty: d, satuan: b.satuan,
-      hargaSatuan: s.avg, total: Math.round(d * s.avg), bonId: '', koreksi: true, admin: adm, alasan, sebelum: s.sisa, sesudah: f };
+    const p = { id: C.newId('K'), ts: now, tanggal: C.dateKey(now), toko: `KOREKSI · ${adm}`, namaDiBon: '', bahanId: id, qty: r.d, satuan: b.satuan,
+      hargaSatuan: r.h, total: r.total, bonId: '', koreksi: true, admin: adm, alasan, sebelum: s.sisa, sesudah: r.f, hargaSebelum: s.avg, hargaSesudah: r.h };
     await DB.put('purchases', p); st.purchases.push(p);
     st.S.adminTerakhir = adm; await saveS(); closeModal(); refresh();
-    toast(`Stok ${b.nama} dikoreksi ${d > 0 ? '+' : ''}${fmtNum(d)} ${b.satuan} oleh ${adm}`, 3000);
+    toast(`${b.nama} diedit oleh ${adm}`, 3000);
   };
 }
 function addStockModal(id) {
