@@ -378,7 +378,7 @@ function renderTarget() {
         ${!h.bukan && h.sisa > 0 ? `<button class="btn-sm" data-act="bayarhutang" data-v="${esc(h.nama)}" style="flex:none">+ Bayar</button>` : ''}</div></div>`).join('')
         : '<p class="muted">Belum ada bon belanja.</p>'}
       ${bayar.length ? `<h3>Riwayat pembayaran</h3>${bayar.map((p, i) => `<div class="kv"><span>${esc(p.tanggal)} · ${esc(p.sumber)}</span>
-        <span class="num">${fmtRp(p.rp)} <button class="btn-sm" data-act="delbayar" data-i="${i}">✕</button></span></div>`).join('')}` : ''}
+        <span class="num">${p.bukti ? `<button class="btn-sm" data-act="lihatbukti" data-v="bayar:${i}">📎</button> ` : ''}${fmtRp(p.rp)} <button class="btn-sm" data-act="delbayar" data-i="${i}">✕</button></span></div>`).join('')}` : ''}
       <p class="muted">Hutang = bon belanja + sewa booth & biaya lain, per sumber dana, dikurangi pembayaran. Bagi hasil % tidak termasuk. Omzet terkumpul: ${fmtRp(all.omzet)}.</p></div>`;
 }
 function bayarModal(nama) {
@@ -386,12 +386,19 @@ function bayarModal(nama) {
   const m = modal(`<h3>Bayar hutang · ${esc(nama)}</h3><p class="muted">Sisa ${fmtRp(h.sisa)}</p>
     <label class="f">Jumlah dibayar (Rp)<input id="byRp" inputmode="numeric" value="${h.sisa}"></label>
     <label class="f">Tanggal<input id="byTgl" type="date" value="${todayKey()}"></label>
+    <label class="btn" style="display:flex;align-items:center;justify-content:center;margin-bottom:8px">📎 Upload bukti bayar (opsional)<input type="file" accept="image/*" id="byBukti" hidden></label>
+    <div class="phs" id="byPh"></div>
     <div class="row"><button data-x="batal">Batal</button><button class="btn-p" data-x="ok">Simpan</button></div>`);
+  let bukti = '';
+  $('#byBukti', m).onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try { bukti = await fileToDataURL(f, 1400, 'image/jpeg'); $('#byPh', m).innerHTML = `<div class="ph"><img src="${bukti}" alt=""></div>`; } catch (err) { toast(err.message); }
+  };
   m.querySelector('.sheet').onclick = async (e) => {
     const x = e.target.closest('[data-x]')?.dataset.x; if (!x) return;
     if (x === 'batal') return closeModal();
     const rp = parseNum($('#byRp').value); if (!(rp > 0)) return toast('Isi jumlah dibayar');
-    (st.S.bayarHutang = st.S.bayarHutang || []).push({ sumber: nama, rp, tanggal: $('#byTgl').value || todayKey(), ts: Date.now() });
+    (st.S.bayarHutang = st.S.bayarHutang || []).push({ sumber: nama, rp, tanggal: $('#byTgl').value || todayKey(), ts: Date.now(), ...(bukti ? { bukti } : {}) });
     await saveS(); closeModal(); renderTarget(); toast('Pembayaran tercatat');
   };
 }
@@ -924,6 +931,9 @@ function renderAtur() {
       ${['persen', 'flatPersen'].includes(B.model) ? sel('booth.dasar', B.dasar, { semua: 'Semua metode', qris: 'Hanya QRIS', tunai: 'Hanya tunai' }, 'Dasar persen') : ''}
       <label class="f">Sumber dana sewa booth & biaya lain<input data-k="booth.sumberDana" data-t="text" value="${esc(B.sumberDana || '')}" placeholder="mis. CC Ibu Risna" autocomplete="off"></label>
       ${(S.sumberDana || []).length ? `<div class="chips sd">${S.sumberDana.map(d => `<button type="button" data-act="boothsd" data-v="${esc(d)}" class="${d === B.sumberDana ? 'on' : ''}">${esc(d)}</button>`).join('')}</div>` : ''}
+      <div class="f">Bukti bayar sewa booth</div>
+      <div class="phs">${(B.bukti || []).map((_, j) => `<div class="ph"><img src="${B.bukti[j]}" alt="" data-act="lihatbukti" data-v="booth:${j}"><button data-act="delbukti" data-j="${j}">✕</button></div>`).join('')}</div>
+      <label class="btn" style="display:flex;align-items:center;justify-content:center;margin-bottom:8px">📎 Upload bukti bayar<input type="file" accept="image/*" id="boothBukti" multiple hidden></label>
       ${chk('booth.dibayarDiMuka', B.dibayarDiMuka, 'Sewa flat & biaya lain sudah dibayar di muka')}
       ${inp('booth.deposit', B.deposit, 'number', 'Deposit booth (Rp) — bukan biaya')}
       ${chk('booth.depositKembali', B.depositKembali, 'Deposit sudah dikembalikan')}
@@ -1121,6 +1131,11 @@ document.addEventListener('click', async (e) => {
       case 'simopen': st.aturSub = 'admin'; history.pushState({ atur: 'admin' }, ''); return showView('atur'); // Kasir → Pengaturan › Admin
       case 'belanjaback': return history.state?.belanja ? history.back() : showView('atur');
       case 'bayarhutang': return bayarModal(b.dataset.v);
+      case 'lihatbukti': { const [k, j] = b.dataset.v.split(':'), src = k === 'booth' ? st.S.booth.bukti[+j] : st.S.bayarHutang[+j].bukti;
+        const m = modal(`<img src="${src}" alt="" style="width:100%;border-radius:8px"><div class="row"><button data-x="tutup">Tutup</button></div>`);
+        m.querySelector('[data-x="tutup"]').onclick = closeModal; return; }
+      case 'delbukti': if (!await confirmBox('Hapus bukti bayar ini?', 'Hapus')) return;
+        st.S.booth.bukti.splice(+b.dataset.j, 1); await saveS(); return renderAtur();
       case 'boothsd': st.S.booth.sumberDana = b.dataset.v; await saveS(); return renderAtur();
       case 'delbayar': if (!await confirmBox('Hapus catatan pembayaran ini?', 'Hapus')) return;
         st.S.bayarHutang.splice(i, 1); await saveS(); return renderTarget();
@@ -1207,6 +1222,11 @@ document.addEventListener('change', async (e) => {
     el.value = '';
     if (isBon) renderBelanja(); else $('#rcPh').innerHTML = rs.photos.map(p => `<div class="ph"><img src="${p.thumb}" alt=""></div>`).join('');
     return;
+  }
+  if (el.id === 'boothBukti' && el.files.length) {
+    const L = st.S.booth.bukti = st.S.booth.bukti || [];
+    for (const f of el.files) { try { L.push(await fileToDataURL(f, 1400, 'image/jpeg')); } catch (err) { toast(err.message); } }
+    el.value = ''; await saveS(); renderAtur(); return toast('Bukti bayar tersimpan');
   }
   if (el.id === 'importFile' && el.files[0]) { await importJSON(el.files[0]); el.value = ''; }
 });
