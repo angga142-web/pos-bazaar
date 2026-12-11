@@ -298,15 +298,18 @@ function renderLaporan() {
       ${kv('Omzet / target utama', `${fmtShort(d.omzet)} / ${fmtShort(d.utama, false)} (${d.utama ? Math.round(d.omzet / d.utama * 100) : 0}%)`)}
       ${kv('Target impas', fmtShort(d.impas))}${kv('Jam impas tercapai', jam(d.jamImpas))}${kv('Jam target utama tercapai', jam(d.jamUtama))}
       ${d.menus.map(m => kv(esc(m.nama), `${m.sold} / ${m.target} porsi ${m.sold >= m.target && m.target ? '✓' : ''}`, 'sub')).join('')}</div>`).join('');
+  // ringkasan laba-rugi dibuat padat: rincian jadi satu baris kecil di bawah tiap pos (muat 1 layar HP)
+  const det = (arr) => `<div class="det">${arr.join(' · ')}</div>`;
   $('#v-laporan').innerHTML = `<div class="chips">${chips}</div>
-    <div class="card" style="margin-top:10px"><div class="muted">Omzet</div><div class="big num">${fmtRp(r.omzet)}</div>
-      <div class="muted">${r.nTx} transaksi${r.nVoid ? ` · ${r.nVoid} void` : ''}</div></div>
-    <div class="card">${kv('Porsi terjual', Object.values(r.porsi).reduce((a, p) => a + p.qty, 0))}${porsi}
-      ${kv('HPP', fmtRp(r.hpp))}${kv('Laba kotor', fmtRp(r.labaKotor), 'b')}${kv('Food cost', fmtNum(r.foodCost * 100, 1) + '%')}
-      ${kv('Biaya operasional' + (f === 'all' ? '' : ` (1/${S.jumlahHari})`), fmtRp(r.ops))}${kv('Gas & listrik', fmtRp(r.gas), 'sub')}${kv('Tenaga', fmtRp(r.tenaga), 'sub')}
-      ${kv('Biaya booth', fmtRp(r.booth))}${kv('Sewa flat' + (S.booth.model === 'perHari' ? ' (per hari)' : ''), fmtRp(bd.flat), 'sub')}
-      ${kv(`Bagi hasil (${fmtNum(bd.pct * 100, 1)}% dari ${dasarLbl[S.booth.dasar]})`, fmtRp(bd.bagiHasil), 'sub')}${kv('Biaya lain penyelenggara', fmtRp(bd.lain), 'sub')}
-      ${kv('Laba bersih', `<span class="${r.labaBersih < 0 ? 'red' : 'green'}">${fmtRp(r.labaBersih)}</span>`, 'b')}</div>
+    <div class="card lr">
+      <div class="kv omz"><span>Omzet<small>${r.nTx} transaksi${r.nVoid ? ` · ${r.nVoid} void` : ''}</small></span><span class="num">${fmtRp(r.omzet)}</span></div>
+      ${kv('Porsi terjual', Object.values(r.porsi).reduce((a, p) => a + p.qty, 0))}
+      ${det(Object.values(r.porsi).map(p => `${esc(p.nama)} ${p.qty} (${fmtRp(p.omzet)})`))}
+      ${kv(`HPP <small>food cost ${fmtNum(r.foodCost * 100, 1)}%</small>`, fmtRp(r.hpp))}${kv('Laba kotor', fmtRp(r.labaKotor), 'b')}
+      ${kv('Biaya operasional' + (f === 'all' ? '' : ` (1/${S.jumlahHari})`), fmtRp(r.ops))}${det([`Gas & listrik ${fmtRp(r.gas)}`, `Tenaga ${fmtRp(r.tenaga)}`])}
+      ${kv('Biaya booth', fmtRp(r.booth))}
+      ${det([`Sewa flat${S.booth.model === 'perHari' ? ' (per hari)' : ''} ${fmtRp(bd.flat)}`, `Bagi hasil ${fmtNum(bd.pct * 100, 1)}% dari ${dasarLbl[S.booth.dasar]} ${fmtRp(bd.bagiHasil)}`, `Lain ${fmtRp(bd.lain)}`])}
+      ${kv('Laba bersih', `<span class="${r.labaBersih < 0 ? 'red' : 'green'}">${fmtRp(r.labaBersih)}</span>`, 'b lb')}</div>
     <div class="card">${kv(`QRIS (${r.nQris})`, fmtRp(r.qris))}${kv(`Tunai (${r.nTunai})`, fmtRp(r.tunai))}</div>
     <h2>Estimasi setoran ke penyelenggara</h2>
     <div class="card">${setoran}${kv('Total', fmtRp(days.reduce((x, d) => x + d.setoran, 0)), 'b')}
