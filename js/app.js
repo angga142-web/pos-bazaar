@@ -351,10 +351,13 @@ async function simHapus() {
 /** hutang per sumber dana = total bon dari sumber itu − pembayaran tercatat */
 function hutangList() {
   const S = st.S, ex = S.danaBukanHutang || [], bayar = S.bayarHutang || [], per = {};
-  for (const b of st.bons) { const k = b.sumberDana || '(belum diisi)'; per[k] = (per[k] || 0) + (+b.total || 0); }
-  return Object.entries(per).map(([nama, total]) => {
-    const dibayar = bayar.filter(p => p.sumber === nama).reduce((a, p) => a + p.rp, 0);
-    return { nama, total, dibayar, sisa: Math.max(0, total - dibayar), bukan: ex.includes(nama) };
+  const add = (k, f, rp) => { per[k] = per[k] || { belanja: 0, booth: 0 }; per[k][f] += rp; };
+  for (const b of st.bons) add(b.sumberDana || '(belum diisi)', 'belanja', +b.total || 0);
+  const booth = C.boothFlatTotal(S) + C.lainTotal(S); // sewa flat (× hari bila per hari) + biaya lain penyelenggara
+  if (booth > 0) add(S.booth.sumberDana || '(sumber dana booth belum diisi)', 'booth', booth);
+  return Object.entries(per).map(([nama, x]) => {
+    const total = x.belanja + x.booth, dibayar = bayar.filter(p => p.sumber === nama).reduce((a, p) => a + p.rp, 0);
+    return { nama, ...x, total, dibayar, sisa: Math.max(0, total - dibayar), bukan: ex.includes(nama) };
   });
 }
 function renderTarget() {
@@ -370,13 +373,13 @@ function renderTarget() {
     <div class="card"><h3>Sisa hutang</h3>
       <div class="kv"><span>Harus dibayar</span><b class="num ${sisa ? 'red' : 'green'}" style="font-size:1.6rem">${fmtRp(sisa)}</b></div>
       ${hl.length ? hl.map(h => `<div class="hut ${h.bukan ? 'skip' : ''}"><div class="kv"><b>${esc(h.nama)}</b><b class="num">${h.bukan ? '—' : fmtRp(h.sisa)}</b></div>
-        <div class="muted" style="font-size:.8rem">belanja ${fmtRp(h.total)} · dibayar ${fmtRp(h.dibayar)}</div>
+        <div class="muted" style="font-size:.8rem">${[h.belanja ? `belanja ${fmtRp(h.belanja)}` : '', h.booth ? `sewa booth ${fmtRp(h.booth)}` : ''].filter(Boolean).join(' + ')} · dibayar ${fmtRp(h.dibayar)}</div>
         <div class="row"><label class="chk" style="flex:1"><input type="checkbox" data-bh="${esc(h.nama)}" ${h.bukan ? 'checked' : ''}><span>Bukan hutang</span></label>
         ${!h.bukan && h.sisa > 0 ? `<button class="btn-sm" data-act="bayarhutang" data-v="${esc(h.nama)}" style="flex:none">+ Bayar</button>` : ''}</div></div>`).join('')
         : '<p class="muted">Belum ada bon belanja.</p>'}
       ${bayar.length ? `<h3>Riwayat pembayaran</h3>${bayar.map((p, i) => `<div class="kv"><span>${esc(p.tanggal)} · ${esc(p.sumber)}</span>
         <span class="num">${fmtRp(p.rp)} <button class="btn-sm" data-act="delbayar" data-i="${i}">✕</button></span></div>`).join('')}` : ''}
-      <p class="muted">Hutang = total bon per sumber dana dikurangi pembayaran. Omzet terkumpul: ${fmtRp(all.omzet)}.</p></div>`;
+      <p class="muted">Hutang = bon belanja + sewa booth & biaya lain, per sumber dana, dikurangi pembayaran. Bagi hasil % tidak termasuk. Omzet terkumpul: ${fmtRp(all.omzet)}.</p></div>`;
 }
 function bayarModal(nama) {
   const h = hutangList().find(x => x.nama === nama);
@@ -919,6 +922,8 @@ function renderAtur() {
       <div class="grid2">${B.model !== 'persen' ? inp('booth.flat', B.flat, 'number', B.model === 'perHari' ? 'Sewa per hari (Rp)' : 'Sewa flat (Rp)') : ''}
         ${['persen', 'flatPersen'].includes(B.model) ? inp('booth.persen', B.persen, 'number', 'Bagi hasil (%)') : ''}</div>
       ${['persen', 'flatPersen'].includes(B.model) ? sel('booth.dasar', B.dasar, { semua: 'Semua metode', qris: 'Hanya QRIS', tunai: 'Hanya tunai' }, 'Dasar persen') : ''}
+      <label class="f">Sumber dana sewa booth & biaya lain<input data-k="booth.sumberDana" data-t="text" value="${esc(B.sumberDana || '')}" placeholder="mis. CC Ibu Risna" autocomplete="off"></label>
+      ${(S.sumberDana || []).length ? `<div class="chips sd">${S.sumberDana.map(d => `<button type="button" data-act="boothsd" data-v="${esc(d)}" class="${d === B.sumberDana ? 'on' : ''}">${esc(d)}</button>`).join('')}</div>` : ''}
       ${chk('booth.dibayarDiMuka', B.dibayarDiMuka, 'Sewa flat & biaya lain sudah dibayar di muka')}
       ${inp('booth.deposit', B.deposit, 'number', 'Deposit booth (Rp) — bukan biaya')}
       ${chk('booth.depositKembali', B.depositKembali, 'Deposit sudah dikembalikan')}
@@ -1007,7 +1012,12 @@ async function onSettingChange(el) {
   if (el.dataset.t === 'num') v = parseNum(v);
   if (el.dataset.t === 'bool') v = el.checked;
   if (el.dataset.k === 'jumlahHari') v = Math.max(1, Math.round(v));
+  if (el.dataset.k === 'booth.sumberDana') v = String(v).trim();
   setPath(st.S, el.dataset.k, v);
+  if (el.dataset.k === 'booth.sumberDana' && v) { // diingat jadi pilihan sumber dana
+    const L = st.S.sumberDana = st.S.sumberDana || [];
+    if (!L.some(d => d.toLowerCase() === v.toLowerCase())) L.push(v);
+  }
   await saveS(); stock = C.computeStock(st.S, st.txs, st.purchases); renderTop();
   if (el.tagName === 'SELECT' || el.type === 'checkbox') {
     // perbarui ringkasan <summary> tanpa menutup <details>
@@ -1111,6 +1121,7 @@ document.addEventListener('click', async (e) => {
       case 'simopen': st.aturSub = 'admin'; history.pushState({ atur: 'admin' }, ''); return showView('atur'); // Kasir → Pengaturan › Admin
       case 'belanjaback': return history.state?.belanja ? history.back() : showView('atur');
       case 'bayarhutang': return bayarModal(b.dataset.v);
+      case 'boothsd': st.S.booth.sumberDana = b.dataset.v; await saveS(); return renderAtur();
       case 'delbayar': if (!await confirmBox('Hapus catatan pembayaran ini?', 'Hapus')) return;
         st.S.bayarHutang.splice(i, 1); await saveS(); return renderTarget();
       case 'simisi': return simIsi();
