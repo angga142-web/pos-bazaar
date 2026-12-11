@@ -77,7 +77,7 @@ export function seedSettings(today = dateKey()) {
 
 // ---------- Stok (rata-rata bergerak; dihitung ulang dari riwayat) ----------
 /**
- * sisa  = stok awal + masuk − terpakai(transaksi ok)
+ * sisa  = stok awal + masuk + koreksi manual (±) − terpakai(transaksi ok)
  * nilai = stok awal×harga + Σ total pembelian − Σ nilai pemakaian(transaksi ok)
  * harga rata-rata = nilai / sisa  (pemakaian dinilai dg harga rata-rata saat transaksi)
  */
@@ -85,10 +85,11 @@ export function computeStock(settings, txs, purchases) {
   const st = {};
   for (const b of settings.bahan) {
     st[b.id] = { id: b.id, awal: +b.stokAwal || 0, masuk: 0, terpakai: 0, nilai: (+b.stokAwal || 0) * (+b.harga || 0),
-      pembelian: 0, lastPrice: +b.harga || 0 };
+      pembelian: 0, koreksi: 0, lastPrice: +b.harga || 0 };
   }
   for (const p of [...purchases].sort((a, b) => a.ts - b.ts)) {
     const s = st[p.bahanId]; if (!s) continue;
+    if (p.koreksi) { s.koreksi += +p.qty; s.nilai += +p.total; continue; } // koreksi stok fisik: bukan belanja
     s.masuk += +p.qty; s.nilai += +p.total; s.pembelian += +p.total;
     if (+p.qty > 0) s.lastPrice = +p.total / +p.qty;
   }
@@ -97,7 +98,7 @@ export function computeStock(settings, txs, purchases) {
     for (const u of t.usage) { const s = st[u.bahanId]; if (!s) continue; s.terpakai += u.qty; s.nilai -= u.nilai; }
   }
   for (const s of Object.values(st)) {
-    s.sisa = s.awal + s.masuk - s.terpakai;
+    s.sisa = s.awal + s.masuk + s.koreksi - s.terpakai;
     s.avg = s.sisa > 1e-9 ? s.nilai / s.sisa : s.lastPrice;
     s.pct = (s.awal + s.masuk) > 0 ? s.sisa / (s.awal + s.masuk) : 0;
     s.low = s.pct < 0.10;
@@ -205,15 +206,16 @@ export function balance(settings, txs, purchases) {
   const depositAwal = +settings.booth.deposit || 0, kembali = !!settings.booth.depositKembali;
   const modal = kasOps + persKemasan + persBahan + depositAwal;
   const r = report(settings, txs, 'all'), bo = r.boothDetail;
-  const belanja = purchases.reduce((a, p) => a + (+p.total || 0), 0);
+  const belanja = purchases.filter(p => !p.koreksi).reduce((a, p) => a + (+p.total || 0), 0);
+  const koreksi = purchases.filter(p => p.koreksi).reduce((a, p) => a + (+p.total || 0), 0); // selisih stok fisik (+ lebih / − hilang)
   const boothPrepaid = settings.booth.dibayarDiMuka ? bo.flat + bo.lain : 0;
   const kasOpsAkhir = kasOps - r.ops - belanja - r.bumbu - boothPrepaid + (kembali ? depositAwal : 0);
   const deposit = kembali ? 0 : depositAwal, bagiHasilTerutang = bo.setoran;
   const totalAset = kasOpsAkhir + r.omzet + persAkhir + deposit;
-  const totalPasiva = bagiHasilTerutang + modal + r.labaBersih;
+  const totalPasiva = bagiHasilTerutang + modal + r.labaBersih + koreksi;
   return { awal: { kasOps, persKemasan, persBahan, deposit: depositAwal, modal },
     akhir: { kasOps: kasOpsAkhir, belanja, bumbu: r.bumbu, ops: r.ops, boothPrepaid, depositKembali: kembali ? depositAwal : 0,
-      kasPenjualan: r.omzet, persediaan: persAkhir, deposit, totalAset, bagiHasilTerutang, modal, laba: r.labaBersih, totalPasiva },
+      kasPenjualan: r.omzet, persediaan: persAkhir, deposit, totalAset, bagiHasilTerutang, modal, laba: r.labaBersih, koreksi, totalPasiva },
     seimbang: Math.abs(totalAset - totalPasiva) < 0.5 };
 }
 
@@ -227,7 +229,7 @@ export function minutesNow(ts = Date.now()) {
 /** Target impas omzet per hari */
 export function impasAuto(S, purchases) {
   const modalBelanja = S.bahan.reduce((a, b) => a + (+b.stokAwal || 0) * (+b.harga || 0), 0)
-    + purchases.reduce((a, p) => a + (+p.total || 0), 0);
+    + purchases.filter(p => !p.koreksi).reduce((a, p) => a + (+p.total || 0), 0);
   const tetap = opsTotal(S) + boothFlatTotal(S) + lainTotal(S);
   return (modalBelanja + tetap) / (S.jumlahHari || 1) / Math.max(0.01, 1 - boothPct(S));
 }

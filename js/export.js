@@ -55,7 +55,7 @@ export async function buildWorkbook(S, txs, purchases) {
   const wsP = sheet(wb, 'Pembelian', ['Tanggal bon', 'Toko', 'Nama di bon', 'Bahan', 'Qty', 'Satuan', 'Harga satuan', 'Total', 'ID bon'],
     [12, 16, 24, 26, 10, 9, 14, 14, 16]);
   for (const p of [...purchases].sort((a, b) => a.ts - b.ts)) {
-    if (!nameOf[p.bahanId]) continue;
+    if (!nameOf[p.bahanId] || p.koreksi) continue;
     wsP.addRow([p.tanggal, p.toko || '', p.namaDiBon || '', nameOf[p.bahanId], +p.qty, p.satuan || '', +p.hargaSatuan, +p.total, p.bonId || p.id]);
   }
   // 3. Penjualan
@@ -68,15 +68,19 @@ export async function buildWorkbook(S, txs, purchases) {
     for (const u of t.usage) if (nameOf[u.bahanId]) wsU.addRow([t.id, nameOf[u.bahanId], u.qty, u.nilai]);
     if (t.status === 'void') for (const u of t.usage) if (nameOf[u.bahanId]) wsU.addRow([t.id + ' (void)', nameOf[u.bahanId], -u.qty, -u.nilai]);
   }
+  // 4b. Koreksi stok manual (siapa, kapan, alasan)
+  const wsK = sheet(wb, 'Koreksi Stok', ['Waktu', 'Admin', 'Bahan', 'Selisih', 'Nilai', 'Sebelum', 'Sesudah', 'Alasan'], [20, 14, 26, 11, 14, 11, 11, 30]);
+  for (const p of [...purchases].filter(p => p.koreksi && nameOf[p.bahanId]).sort((a, b) => a.ts - b.ts))
+    wsK.addRow([stampStr(p.ts), p.admin || '', nameOf[p.bahanId], +p.qty, +p.total, +p.sebelum, +p.sesudah, p.alasan || '']);
   // Bahan rows
   S.bahan.forEach((b, i) => {
     const r = i + 2, s = stock[b.id];
     wsB.addRow([b.nama, b.satuan, +b.stokAwal,
       F(`SUMIFS(Pembelian!$E:$E,Pembelian!$D:$D,A${r})`, s.masuk),
       F(`SUMIFS(Pemakaian!$C:$C,Pemakaian!$B:$B,A${r})`, s.terpakai),
-      F(`C${r}+D${r}-E${r}`, s.sisa),
+      F(`C${r}+D${r}-E${r}+SUMIFS('Koreksi Stok'!$D:$D,'Koreksi Stok'!$C:$C,A${r})`, s.sisa),
       F(`IF(F${r}>0,H${r}/F${r},I${r})`, s.sisa > 1e-9 ? s.avg : +b.harga),
-      F(`C${r}*I${r}+SUMIFS(Pembelian!$H:$H,Pembelian!$D:$D,A${r})-SUMIFS(Pemakaian!$D:$D,Pemakaian!$B:$B,A${r})`, s.nilai),
+      F(`C${r}*I${r}+SUMIFS(Pembelian!$H:$H,Pembelian!$D:$D,A${r})-SUMIFS(Pemakaian!$D:$D,Pemakaian!$B:$B,A${r})+SUMIFS('Koreksi Stok'!$E:$E,'Koreksi Stok'!$C:$C,A${r})`, s.nilai),
       +b.harga, b.kategori]);
   });
   const nB = S.bahan.length + 1;
@@ -132,12 +136,13 @@ export async function buildWorkbook(S, txs, purchases) {
   const rBH = add('Setoran penyelenggara terutang', F(`'Rekap Harian'!J${tr}`, nr.akhir.bagiHasilTerutang));
   const rM2 = add('Modal', F(`B${rModal}`, nr.akhir.modal));
   const rLaba = add('Laba bersih', F(`'Rekap Harian'!I${tr}`, nr.akhir.laba));
-  const rPas = add('Total kewajiban + modal', F(`B${rBH}+B${rM2}+B${rLaba}`, nr.akhir.totalPasiva), true);
+  const rKor = add('Selisih koreksi stok (+ lebih / − hilang)', F(`SUM('Koreksi Stok'!E:E)`, nr.akhir.koreksi));
+  const rPas = add('Total kewajiban + modal', F(`B${rBH}+B${rM2}+B${rLaba}+B${rKor}`, nr.akhir.totalPasiva), true);
   add('Cek', F(`IF(ABS(B${rAset}-B${rPas})<1,"SEIMBANG","TIDAK SEIMBANG")`, nr.seimbang ? 'SEIMBANG' : 'TIDAK SEIMBANG'), true);
 
   // Format Rupiah
   const fmt = (ws, cols) => cols.forEach(c => { ws.getColumn(c).numFmt = RP; });
-  fmt(wsB, [7, 8, 9]); fmt(wsP, [7, 8]); fmt(wsJ, [4, 6]); fmt(wsU, [4]); fmt(wsR, [2, 3, 4, 5, 6, 7, 8, 9, 10]); fmt(wsN, [2]);
+  fmt(wsB, [7, 8, 9]); fmt(wsP, [7, 8]); fmt(wsK, [5]); fmt(wsJ, [4, 6]); fmt(wsU, [4]); fmt(wsR, [2, 3, 4, 5, 6, 7, 8, 9, 10]); fmt(wsN, [2]);
   wsB.getColumn(7).numFmt = '"Rp"#,##0.00';
   [3, 4, 5, 6].forEach(c => { wsB.getColumn(c).numFmt = '#,##0.##'; });
   wsU.getColumn(3).numFmt = '#,##0.##';
