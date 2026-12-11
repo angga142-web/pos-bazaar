@@ -522,18 +522,46 @@ function rememberUnit(satuan, bahan, factor) {
 }
 
 // --- review bon ---
-function openReview(data, provider, thumbs = bon.photos.map(p => p.thumb), urut = '', gagal = '') {
+async function openReview(data, provider, thumbs = bon.photos.map(p => p.thumb), urut = '', gagal = '') {
   rv = { tanggal: data.tanggal || todayKey(), toko: data.toko || '', total_bon: data.total_bon || 0, provider, urut, gagal,
     kontak: data.kontak_supplier || '', no_po: data.no_po || '', no_sj: data.no_surat_jalan || '', pajak: data.pajak || 0,
     thumbs,
     items: data.items.map(it => ({ ...it, ...mapRow(it.nama_di_bon, it.satuan) })) };
   if (!rv.items.length) rv.items.push(blankBonRow());
+  else await smartMatch(rv.items, 'nama_di_bon');
   renderReview();
+}
+
+/**
+ * Pencocokan pintar AI (Ollama, tanpa internet) untuk baris yang belum yakin:
+ * 1) barang → bahan stok, 2) perkiraan isi kemasan kalau konversi satuan belum ketemu.
+ */
+async function smartMatch(items, key) {
+  if (!st.S.ai.ollamaUrl) return;
+  const ctrl = new AbortController();
+  const m = modal(`<h3>🤖 Mencocokkan bahan…</h3><p class="muted">AI mencocokkan barang ke daftar stok & memperkirakan isi kemasan.</p>
+    <button data-x="skip" style="width:100%">Lewati</button>`);
+  m.querySelector('.sheet').onclick = (e) => { if (e.target.closest('[data-x]')) ctrl.abort(); };
+  try {
+    const need = items.map((it, i) => ({ it, i })).filter(({ it }) => !it.ingat && it.qty > 0 && (it.map === '__baru' || it.skor < 0.8));
+    const hasil = await AI.matchItems(st.S, need.map(({ it, i }) => ({ i, nama: it[key], qty: it.qty, satuan: it.satuan })), ctrl.signal) || [];
+    for (const h of hasil) { const it = items[h.i]; it.map = h.bahan_id; it.skor = 1; it.ai = h.alasan; setFactor(it, it.satuan); }
+    const isi = items.map((it, i) => ({ it, i, b: bahanById(it.map) })).filter(({ it, b }) => b && !(it.factor > 0));
+    const est = await AI.estimateIsi(st.S, isi.map(({ it, i, b }) => ({ i, nama: it[key], gram: C.packGrams(it[key]), satuan: it.satuan, bahan: b.nama, satuanBahan: b.satuan })), ctrl.signal) || [];
+    for (const h of est) {
+      const it = items[h.i], g = C.packGrams(it[key]);
+      const okG = g && h.gram_per_satuan_bahan > 0 && h.gram_per_satuan_bahan <= g / 2; // berat 1 lembar/pcs harus jauh di bawah berat kemasan
+      const f = okG ? Math.round(g / h.gram_per_satuan_bahan) : h.isi_per_satuan_bon > 1 ? h.isi_per_satuan_bon : 0;
+      if (f > 0) { it.factor = f; it.dariAI = true; it.aiIsi = okG ? `${fmtNum(g)} g ÷ ±${fmtNum(h.gram_per_satuan_bahan)} g = ${f}` : h.alasan; }
+    }
+  } catch (e) { if (!ctrl.signal.aborted) toast('Pencocokan AI dilewati: ' + e.message, 4000); }
+  finally { closeModal(); }
 }
 const blankBonRow = () => ({ nama_di_bon: '', kode_barang: '', qty: 1, satuan: 'pcs', harga_satuan: 0, total: 0, tidak_jelas: false, map: '__baru', skor: 0, kategori: 'bahan', factor: 1 });
 function rowFlags(it) {
   const f = [];
   if (it.tidak_jelas) f.push('tidak jelas di foto — cek ulang');
+  if (it.dariAI && it.map !== '__abaikan') f.push(`isi kemasan perkiraan AI (${it.aiIsi}) — cek`);
   if (it.map !== '__abaikan') {
     if (!(it.qty > 0)) f.push('qty kosong');
     const exp = it.qty * it.harga_satuan;
@@ -563,7 +591,7 @@ function renderReview() {
       <div class="g4"><label>Qty<input data-rv="${i}.qty" inputmode="decimal" value="${it.qty}"></label><label>Satuan<input data-rv="${i}.satuan" value="${esc(it.satuan)}"></label>
         <label>Harga satuan<input data-rv="${i}.harga_satuan" inputmode="numeric" value="${it.harga_satuan}"></label><label>Total<input data-rv="${i}.total" inputmode="numeric" value="${it.total}"></label></div>
       ${mapSelect(`data-rvmap="${i}"`, it)}
-      <div class="muted" style="font-size:.78rem">${it.ingat ? 'diingat dari bon sebelumnya' : it.map !== '__baru' && it.map !== '__abaikan' ? `cocok ${Math.round(it.skor * 100)}%` : ''} ${stokIn}</div>
+      <div class="muted" style="font-size:.78rem">${it.ingat ? 'diingat dari bon sebelumnya' : it.ai ? `🤖 ${esc(it.ai)}` : it.map !== '__baru' && it.map !== '__abaikan' ? `cocok ${Math.round(it.skor * 100)}%` : ''} ${stokIn}</div>
       ${convHtml(`data-rv="${i}.factor"`, it, it.satuan)}${katSelect(`data-rvkat="${i}"`, it)}
       <div class="rv-flag" id="rvf${i}">${fl.map(esc).join(' · ')}</div></div>`;
   }).join('');
@@ -585,6 +613,7 @@ function renderReview() {
     else if (el.dataset.rv) {
       const [i, k] = el.dataset.rv.split('.'), it = rv.items[+i];
       it[k] = ['nama_di_bon', 'satuan', 'kode_barang'].includes(k) ? el.value : parseNum(el.value);
+      if (k === 'factor') it.dariAI = false; // diisi/diubah sendiri → boleh diingat
       if (k === 'satuan') setFactor(it, it.satuan);
       const f = rowFlags(it); $(`#rvf${i}`).textContent = f.join(' · '); $(`#rvr${i}`).classList.toggle('bad', f.length > 0);
     } else return;
@@ -592,7 +621,7 @@ function renderReview() {
   };
   sh.onchange = (e) => {
     const el = e.target;
-    if (el.dataset.rvmap) { const it = rv.items[+el.dataset.rvmap]; it.map = el.value; it.ingat = false; it.skor = 1; setFactor(it, it.satuan); renderReview(); }
+    if (el.dataset.rvmap) { const it = rv.items[+el.dataset.rvmap]; it.map = el.value; it.ingat = false; it.skor = 1; it.ai = ''; it.dariAI = false; setFactor(it, it.satuan); renderReview(); }
     if (el.dataset.rvkat) rv.items[+el.dataset.rvkat].kategori = el.value;
     if (el.dataset.rv?.endsWith('.satuan')) renderReview();
   };
@@ -613,7 +642,7 @@ async function saveReview() {
     if (it.map === '__abaikan') { if (key) S.bonMap[key] = '__abaikan'; return; }
     let b = bahanById(it.map), factor = it.factor;
     if (it.map === '__baru') { b = newBahan(it.nama_di_bon, it.satuan, it.total && it.qty ? it.total / it.qty : it.harga_satuan, it.kategori); factor = 1; }
-    else if (!it.dariNama) rememberUnit(it.satuan, b, factor); // isi dari nama barang tidak diingat (kemasan lain bisa beda ukuran)
+    else if (!it.dariNama && !it.dariAI) rememberUnit(it.satuan, b, factor); // isi dari nama / perkiraan AI tidak diingat (kemasan lain bisa beda)
     if (key) S.bonMap[key] = b.id;
     it.bahanId = b.id;
     const qty = it.qty * factor, total = +it.total || it.qty * it.harga_satuan;
@@ -660,10 +689,11 @@ function recipeInput(i) {
     } catch (err) { toast('Gagal baca resep: ' + err.message, 7000); recipeInput(); }
   };
 }
-function openRecipeReview(data, provider) {
+async function openRecipeReview(data, provider) {
   const hit = C.porsiDariAturan(data.items, data.aturan_porsi);
   rs.rv = { porsi: hit?.porsi > 0 ? hit.porsi : data.porsi > 0 ? data.porsi : rs.porsi, hitungan: hit?.teks || '', provider, ganti: true,
     items: data.items.map(it => { const r = { ...it, ...mapRow(it.nama, it.satuan) }; if (!(it.qty > 0)) r.map = '__abaikan'; return r; }) };
+  await smartMatch(rs.rv.items, 'nama');
   renderRecipeReview();
 }
 function renderRecipeReview() {
@@ -676,7 +706,7 @@ function renderRecipeReview() {
       <div class="row"><input data-rr="${i}.nama" value="${esc(it.nama)}"><button class="btn-sm" data-x="del" data-i="${i}" style="flex:none">✕</button></div>
       <div class="g4" style="grid-template-columns:1fr 1fr"><label>Qty (total resep)<input data-rr="${i}.qty" inputmode="decimal" value="${it.qty}"></label><label>Satuan<input data-rr="${i}.satuan" value="${esc(it.satuan)}"></label></div>
       ${mapSelect(`data-rrmap="${i}"`, it)}${convHtml(`data-rr="${i}.factor"`, it, it.satuan)}${katSelect(`data-rrkat="${i}"`, it)}
-      <div class="muted" style="font-size:.8rem">${per}${it.tidak_jelas ? ' · ⚠ tidak jelas' : ''}</div></div>`;
+      <div class="muted" style="font-size:.8rem">${it.ai ? `🤖 ${esc(it.ai)} · ` : ''}${per}${it.dariAI ? ` · ⚠ isi perkiraan AI (${esc(it.aiIsi)}) — cek` : ''}${it.tidak_jelas ? ' · ⚠ tidak jelas' : ''}</div></div>`;
   }).join('');
   const m = $('#modal'), keep = m.querySelector('.sheet')?.scrollTop || 0;
   modal(`<h3>Review resep ${esc(menu.nama)} <span class="muted">· ${esc(AI.PROVIDER_LABEL[R.provider] || 'teks')}</span></h3>
@@ -691,9 +721,9 @@ function renderRecipeReview() {
     const el = e.target;
     if (el.id === 'rrGanti') { R.ganti = el.checked; return; }
     if (el.dataset.rrh) R.porsi = Math.max(1, parseNum(el.value) || 1);
-    else if (el.dataset.rrmap) { const it = R.items[+el.dataset.rrmap]; it.map = el.value; setFactor(it, it.satuan); }
+    else if (el.dataset.rrmap) { const it = R.items[+el.dataset.rrmap]; it.map = el.value; it.ai = ''; it.dariAI = false; setFactor(it, it.satuan); }
     else if (el.dataset.rrkat) { R.items[+el.dataset.rrkat].kategori = el.value; return; }
-    else if (el.dataset.rr) { const [i, k] = el.dataset.rr.split('.'), it = R.items[+i]; it[k] = ['nama', 'satuan'].includes(k) ? el.value : parseNum(el.value); if (k === 'satuan') setFactor(it, it.satuan); }
+    else if (el.dataset.rr) { const [i, k] = el.dataset.rr.split('.'), it = R.items[+i]; it[k] = ['nama', 'satuan'].includes(k) ? el.value : parseNum(el.value); if (k === 'factor') it.dariAI = false; if (k === 'satuan') setFactor(it, it.satuan); }
     else return;
     renderRecipeReview();
   };
@@ -715,7 +745,7 @@ async function saveRecipe() {
     if (it.map === '__abaikan') continue;
     let b = bahanById(it.map), factor = it.factor;
     if (it.map === '__baru') { b = newBahan(it.nama, it.satuan, 0, it.kategori); factor = 1; baru.push(b.nama); }
-    else if (!it.dariNama) rememberUnit(it.satuan, b, factor); // isi dari nama barang tidak diingat (kemasan lain bisa beda ukuran)
+    else if (!it.dariNama && !it.dariAI) rememberUnit(it.satuan, b, factor); // isi dari nama / perkiraan AI tidak diingat (kemasan lain bisa beda)
     st.S.bonMap[C.normName(it.nama)] = b.id;
     const qty = Math.round(it.qty * factor / R.porsi * 10000) / 10000;
     const ex = resep.find(r => r.bahanId === b.id);

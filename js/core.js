@@ -357,14 +357,19 @@ export function porsiDariAturan(items, a) {
     + (lewat.length ? ` (tidak dihitung karena bukan satuan berat/volume: ${lewat.join(', ')})` : '') };
 }
 /** isi kemasan dari nama barang, mis. "PASTA SPAGHETTI 500 GR" + bahan (g) → 500; null kalau tidak ada / beda jenis satuan */
-export function packFactor(nama, bahan) {
+const packOf = (nama) => {
   const m = String(nama || '').match(/(\d+(?:[.,]\d+)?)\s*(kg|kilo|gr|grm|gram|g|ml|lt|ltr|liter|l)\b/i);
-  if (!m || !bahan) return null;
-  const u = BASE[normUnit(m[2])], t = BASE[normUnit(bahan.satuan)];
-  if (!u || !t || u[0] !== t[0]) return null;
-  const v = parseFloat(m[1].replace(',', '.')) * u[1] / t[1];
+  const u = m && BASE[normUnit(m[2])];
+  return u ? { v: parseFloat(m[1].replace(',', '.')) * u[1], base: u[0] } : null;
+};
+export function packFactor(nama, bahan) {
+  const p = packOf(nama), t = bahan && BASE[normUnit(bahan.satuan)];
+  if (!p || !t || p.base !== t[0]) return null;
+  const v = p.v / t[1];
   return v > 0 ? v : null;
 }
+/** berat/volume isi kemasan dari nama barang dalam g/ml ("250 GR" → 250), null kalau tidak tertulis */
+export const packGrams = (nama) => packOf(nama)?.v || null;
 const UNIT_WORDS = 'g gr gram kg kilo ml l lt liter ltr sdm sdt lembar lbr pcs pc buah bh butir siung slice pack pak sachet btl botol cup tray ons'.split(' ');
 const qtyVal = (s) => { s = s.replace(',', '.'); if (s.includes('/')) { const [a, b] = s.split('/').map(Number); return b ? a / b : 0; } return parseFloat(s) || 0; };
 /** parser resep teks sederhana (tanpa AI): satu bahan per baris */

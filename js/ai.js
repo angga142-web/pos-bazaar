@@ -1,5 +1,5 @@
 // Baca foto bon / resep: Ollama di PC (utama) + Claude via Cloudflare Worker (fallback)
-import { RECEIPT_SCHEMA, RECIPE_SCHEMA, RECEIPT_PROMPT, RECIPE_PROMPT } from './ai-schema.js';
+import { RECEIPT_SCHEMA, RECIPE_SCHEMA, RECEIPT_PROMPT, RECIPE_PROMPT, MATCH_PROMPT, ISI_PROMPT } from './ai-schema.js';
 
 const JOBS = {
   receipt: { schema: RECEIPT_SCHEMA, prompt: RECEIPT_PROMPT, path: '/parse-receipt' },
@@ -144,3 +144,33 @@ export async function runAI(S, kind, { images = [], text = '' }, { signal, onSta
   throw new Error(errors.join(' · '));
 }
 export const _test = { mergeReceipt, mergeRecipe, parseJSON };
+
+/**
+ * Pencocokan pintar (tanpa internet, Ollama saja): barang → bahan stok.
+ * rows: [{ i, nama, qty, satuan }] → [{ i, bahan_id, alasan }]; null kalau Ollama tidak diisi.
+ */
+export async function matchItems(S, rows, signal) {
+  const cfg = S.ai;
+  if (!trimUrl(cfg.ollamaUrl) || !rows.length) return null;
+  const ids = [...S.bahan.map(b => b.id), '__baru', '__abaikan'];
+  const schema = { type: 'object', additionalProperties: false, required: ['hasil'], properties: { hasil: { type: 'array', items: {
+    type: 'object', additionalProperties: false, required: ['i', 'bahan_id', 'alasan'],
+    properties: { i: { type: 'number' }, bahan_id: { type: 'string', enum: ids }, alasan: { type: 'string' } } } } } };
+  const bahan = S.bahan.map(b => `${b.id} | ${b.nama} | ${b.satuan} | ${b.kategori || 'bahan'}`).join('\n');
+  const barang = rows.map(r => `${r.i} | ${r.nama} | ${r.qty} ${r.satuan}`).join('\n');
+  const raw = await ollamaChat(cfg, { schema }, `${MATCH_PROMPT}\n\nDAFTAR BAHAN (id | nama | satuan | kategori):\n${bahan}\n\nBARANG (i | nama | qty satuan):\n${barang}`, null, signal);
+  return (parseJSON(raw)?.hasil || []).map(h => ({ ...h, i: num(h.i) })).filter(h => rows.some(r => r.i === h.i) && ids.includes(h.bahan_id));
+}
+
+/** perkiraan isi kemasan: rows [{ i, nama, satuan, bahan, satuanBahan }] → [{ i, gram_per_satuan_bahan, isi_per_satuan_bon, alasan }] */
+export async function estimateIsi(S, rows, signal) {
+  const cfg = S.ai;
+  if (!trimUrl(cfg.ollamaUrl) || !rows.length) return null;
+  const schema = { type: 'object', additionalProperties: false, required: ['hasil'], properties: { hasil: { type: 'array', items: {
+    type: 'object', additionalProperties: false, required: ['i', 'gram_per_satuan_bahan', 'isi_per_satuan_bon', 'alasan'],
+    properties: { i: { type: 'number' }, gram_per_satuan_bahan: { type: 'number' }, isi_per_satuan_bon: { type: 'number' }, alasan: { type: 'string' } } } } } };
+  const list = rows.map(r => `${r.i} | barang "${r.nama}"${r.gram ? ` (isi 1 kemasan ${r.gram} g)` : ''}, satuan di bon: ${r.satuan} | bahan stok "${r.bahan}" dihitung per ${r.satuanBahan} → berapa gram SATU ${r.satuanBahan}?`).join('\n');
+  const raw = await ollamaChat(cfg, { schema }, `${ISI_PROMPT}\n\nBARIS:\n${list}`, null, signal);
+  return (parseJSON(raw)?.hasil || []).map(h => ({ i: num(h.i), gram_per_satuan_bahan: num(h.gram_per_satuan_bahan), isi_per_satuan_bon: num(h.isi_per_satuan_bon), alasan: String(h.alasan || '') }))
+    .filter(h => rows.some(r => r.i === h.i));
+}

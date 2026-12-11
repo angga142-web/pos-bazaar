@@ -79,3 +79,16 @@ export const RECIPE_PROMPT = `Baca resep masakan (dari gambar dan/atau teks). Ke
   Contoh "1 kg bahan jadi 8 porsi" → ada=true, jumlah=1, satuan="kg", porsi=8, bahan="". "per 500 g macaroni jadi 5 porsi" → jumlah=500, satuan="g", porsi=5, bahan="macaroni".
   Tanpa aturan seperti itu → ada=false, jumlah=0, satuan="", porsi=0, bahan="".
 - qty dan satuan bahan tetap seperti tertulis di resep (jangan dikonversi, jangan dibagi per porsi).`;
+
+export const MATCH_PROMPT = `Kamu membantu mencatat stok usaha makanan (pasta). Cocokkan tiap BARANG (dari bon belanja / resep) ke salah satu BAHAN di daftar stok.
+- bahan_id: id bahan yang paling cocok. Perhatikan sinonim, jenis, dan bentuk; abaikan merek & ukuran kemasan.
+  Contoh: "Pasta Elbows" / "Makaroni" → Macaroni; "Spaghetti" / "Fettuccine" → pasta panjang; "Keju Mozarela" → Mozzarella; "Sendok garpu" / "Sfork" → Sfork; "Kantong kresek" → Plastik.
+- Daftar bahan juga berisi KEMASAN (kategori kemasan: tray, cup, sendok, plastik, dll). Barang kemasan → cocokkan ke kemasan itu, bukan diabaikan.
+- "__baru": bahan masakan atau kemasan jualan yang TIDAK ada di daftar (mis. bawang, minyak, bumbu, kotak baru).
+- "__abaikan": hanya kalau jelas bukan bahan masakan dan bukan kemasan jualan (mis. bensin, parkir, alat tulis, sabun cuci).
+- alasan: singkat (maks 10 kata), bahasa Indonesia.`;
+
+export const ISI_PROMPT = `Untuk tiap baris, perkirakan isi kemasan barang dalam satuan bahan stok. Pakai pengetahuan umum produk di Indonesia.
+- gram_per_satuan_bahan: berat SATU satuan bahan dalam gram — bukan berat seluruh kemasan (mis. 1 lembar lasagna kering ±18-20 g, 1 butir telur ±60 g, 1 slice keju ±20 g). 0 kalau tidak relevan / tidak tahu.
+- isi_per_satuan_bon: kalau tahu langsung jumlahnya tanpa berat (mis. 1 slop sendok = 10 pcs? 1 tray telur = 30 butir, 1 pack isi 50 pcs kalau tertulis), isi angkanya. 0 kalau tidak tahu.
+- alasan: singkat (maks 10 kata). Jangan menghitung pembagian sendiri.`;
