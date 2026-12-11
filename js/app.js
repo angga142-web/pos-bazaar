@@ -436,6 +436,26 @@ function renderLaporan() {
       ${d.menus.map(m => kv(esc(m.nama), `${m.sold} / ${m.target} porsi ${m.sold >= m.target && m.target ? '✓' : ''}`, 'sub')).join('')}</details>`).join('');
   // ringkasan laba-rugi dibuat padat: rincian jadi satu baris kecil di bawah tiap pos (muat 1 layar HP)
   const det = (arr) => `<div class="det">${arr.join(' · ')}</div>`;
+  // analisis per menu (CVP): untung per porsi setelah HPP & bagi hasil, food cost, saran harga, impas dalam porsi
+  const pct = C.boothPct(S), tfc = Math.min(0.9, Math.max(0.05, (+S.targetFoodCost || 33) / 100)), rAll = C.report(S, st.txs, 'all');
+  const am = S.menu.filter(m => m.harga > 0).map(m => {
+    const hpp = C.hppPorsi(m, stock), bh = m.harga * pct, cm = m.harga - hpp - bh, sold = rAll.porsi[m.id]?.qty || 0;
+    const saran = hpp > 0 ? Math.ceil(hpp / (tfc * (1 - pct)) / 1000) * 1000 : 0;
+    return { m, hpp, bh, cm, fc: hpp / m.harga, saran, sold, adaResep: m.resep.some(r => r.qty > 0) };
+  }).sort((a, b) => b.cm - a.cm);
+  const tetap = C.opsTotal(S) + C.boothFlatTotal(S) + C.lainTotal(S);
+  const soldTot = am.reduce((a, x) => a + x.sold, 0), inti = am.filter(x => S.menu.slice(0, 3).includes(x.m));
+  const cmRata = soldTot ? am.reduce((a, x) => a + x.cm * x.sold, 0) / soldTot : (inti.length ? inti.reduce((a, x) => a + x.cm, 0) / inti.length : 0);
+  const impasPorsi = cmRata > 0 ? Math.ceil(tetap / cmRata) : 0;
+  const analisis = `<div class="card am">${am.map((x, k) => `<div class="amr">
+      <div class="kv"><b>${k === 0 && x.cm > 0 ? '⭐ ' : ''}${esc(x.m.nama)} <small class="muted">${fmtRp(x.m.harga)}</small></b><b class="num ${x.cm < 0 ? 'red' : 'green'}">${fmtRp(x.cm)}<small>/porsi</small></b></div>
+      <div class="det">${x.adaResep ? `HPP ${fmtRp(x.hpp)} · food cost <b class="${x.fc > tfc ? 'red' : ''}">${fmtNum(x.fc * 100, 0)}%</b>${pct ? ` · bagi hasil ${fmtRp(x.bh)}` : ''}
+        ${x.saran > x.m.harga ? ` · <b class="red">naikkan ke ${fmtRp(x.saran)}</b>` : ' · harga aman ✓'}` : 'resep belum diisi — HPP belum dihitung'}</div></div>`).join('')}
+    ${am.length && am[0].cm > 0 ? `<p class="muted">⭐ = untung per porsi paling besar → dorong menu ini (taruh depan, tawarkan duluan, stok cukup).</p>` : ''}
+    <div class="kv b"><span>Impas biaya tetap</span><span class="num">${impasPorsi ? `±${impasPorsi} porsi` : '—'}</span></div>
+    <div class="det">biaya tetap ${fmtRp(tetap)} (sewa, biaya lain, gas, tenaga) ÷ untung rata-rata ${fmtRp(cmRata)}/porsi${soldTot ? ` · terjual ${soldTot} porsi${soldTot >= impasPorsi && impasPorsi ? ' ✓ sudah lewat impas' : ''}` : ' (campuran menu belum ada → rata-rata 3 menu utama)'}</div>
+    <label class="f" style="margin-top:8px">Target food cost (%) untuk saran harga<input data-k="targetFoodCost" data-t="num" inputmode="decimal" value="${fmtNum(tfc * 100, 0)}"></label>
+    <p class="muted">Untung per porsi = harga − HPP${pct ? ` − bagi hasil ${fmtNum(pct * 100, 1)}%` : ''}. Kalau food cost di atas target, muncul saran harga minimal = HPP ÷ (target food cost${pct ? ' × sisa setelah bagi hasil' : ''}), dibulatkan ke atas ribuan.</p></div>`;
   $('#v-laporan').innerHTML = `${simWarn()}<div class="chips">${chips}</div>
     <div class="card lr">
       <div class="kv omz"><span>Omzet<small>${r.nTx} transaksi${r.nVoid ? ` · ${r.nVoid} void` : ''}</small></span><span class="num">${fmtRp(r.omzet)}</span></div>
@@ -448,6 +468,7 @@ function renderLaporan() {
       ${kv('Laba bersih', `<span class="${r.labaBersih < 0 ? 'red' : 'green'}">${fmtRp(r.labaBersih)}</span>`, 'b lb')}</div>
     <div class="card">${kv(`QRIS (${r.nQris})`, fmtRp(r.qris))}${kv(`Tunai (${r.nTunai})`, fmtRp(r.tunai))}</div>
     <h2>Target vs realisasi</h2><div class="card">${tgt}</div>
+    <h2>Analisis per menu</h2>${analisis}
     <h2>Rekonsiliasi QRIS</h2>
     <div class="card">${rek || '<p class="muted">Tidak ada transaksi QRIS.</p>'}
       ${kv('Cocok dengan mutasi', `${cocok.length}/${r.txQris.length}`)}
@@ -1090,6 +1111,7 @@ async function onSettingChange(el) {
     renderAtur(); document.querySelectorAll('#v-atur details').forEach((d, i) => { d.open = open[i]; });
   }
   if (st.view === 'target') renderTarget();
+  if (st.view === 'laporan') renderLaporan();
   toast('Tersimpan', 1000);
 }
 

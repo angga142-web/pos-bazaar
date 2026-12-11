@@ -218,3 +218,5 @@ details.tday > summary { cursor: pointer; padding: 4px 0; }
 #bgjob.run { background: #fff8e1; color: #6d4c00; border: 1px solid #f2b705; }
 #bgjob.ready { background: #e8f5e9; color: #1b5e20; border: 1px solid #43a047; }
 #bgjob button { flex: none; min-height: 36px; padding: 4px 12px; font-size: .85rem; }
+/* Laporan: analisis per menu */
+.am .amr { padding: 6px 0; border-bottom: 1px dashed var(--line); } .am .amr small { font-weight: 400; font-size: .78rem; }
