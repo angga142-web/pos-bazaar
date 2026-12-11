@@ -363,15 +363,18 @@ export function parseRecipeText(text) {
   let porsi = 0; const items = [];
   const lines = String(text || '').split(/\n|;|,(?=\s*[a-zA-Z])/).map(l => l.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').trim()).filter(Boolean);
   const Q = '(\\d+(?:[.,]\\d+)?(?:\\/\\d+)?)';
-  for (const line of lines) {
+  for (let line of lines) {
+    let kali = 1; // "Margarine 400 gr x 3" → 1200 gr
+    const km = line.match(/\s*[x×*]\s*(\d+(?:[.,]\d+)?)\s*$/i);
+    if (km && /\d/.test(line.slice(0, km.index))) { kali = qtyVal(km[1]) || 1; line = line.slice(0, km.index).trim(); }
     const pm = line.match(/(?:untuk|utk|jadi|hasil)?\s*(\d+)\s*porsi/i); if (pm && !/\d\s*(g|gr|ml|kg)\b/i.test(line)) { porsi = +pm[1]; continue; }
     let m = line.match(new RegExp(`^(.+?)\\s*[:=]?\\s+${Q}\\s*([a-zA-Z]+)?\\.?$`));
-    if (m && (!m[3] || UNIT_WORDS.includes(m[3].toLowerCase()))) { items.push({ nama: m[1].replace(/[:=]$/, '').trim(), qty: qtyVal(m[2]), satuan: m[3] || 'pcs', tidak_jelas: false }); continue; }
+    if (m && (!m[3] || UNIT_WORDS.includes(m[3].toLowerCase()))) { items.push({ nama: m[1].replace(/[:=]$/, '').trim(), qty: qtyVal(m[2]) * kali, satuan: m[3] || 'pcs', tidak_jelas: false }); continue; }
     m = line.match(new RegExp(`^${Q}\\s*([a-zA-Z]+)?\\s+(.+)$`));
     if (m) {
       const u = (m[2] || '').toLowerCase();
-      if (UNIT_WORDS.includes(u)) items.push({ nama: m[3].trim(), qty: qtyVal(m[1]), satuan: m[2], tidak_jelas: false });
-      else items.push({ nama: ((m[2] || '') + ' ' + m[3]).trim(), qty: qtyVal(m[1]), satuan: 'pcs', tidak_jelas: false });
+      if (UNIT_WORDS.includes(u)) items.push({ nama: m[3].trim(), qty: qtyVal(m[1]) * kali, satuan: m[2], tidak_jelas: false });
+      else items.push({ nama: ((m[2] || '') + ' ' + m[3]).trim(), qty: qtyVal(m[1]) * kali, satuan: 'pcs', tidak_jelas: false });
       continue;
     }
     items.push({ nama: line, qty: 0, satuan: '', tidak_jelas: true });

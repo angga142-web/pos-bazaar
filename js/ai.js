@@ -109,7 +109,8 @@ function mergeReceipt(parts) {
 function mergeRecipe(parts) {
   const seen = new Set(), items = [];
   for (const p of parts) for (const it of p.items || []) {
-    const row = { nama: String(it.nama || '').trim(), qty: num(it.qty), satuan: String(it.satuan || '').trim(), tidak_jelas: !!it.tidak_jelas };
+    const kali = num(it.pengali) > 0 ? num(it.pengali) : 1; // "400 gr x 3" → 1200 gr, dihitung di sini (bukan oleh AI)
+    const row = { nama: String(it.nama || '').trim(), qty: +(num(it.qty) * kali).toFixed(4), satuan: String(it.satuan || '').trim(), tidak_jelas: !!it.tidak_jelas };
     const key = JSON.stringify(row); if (seen.has(key) || !row.nama) continue; seen.add(key); items.push(row);
   }
   return { porsi: parts.map(p => num(p.porsi)).find(n => n > 0) || 0, aturan_porsi: parts.map(p => p.aturan_porsi).find(a => a?.ada) || null, items };

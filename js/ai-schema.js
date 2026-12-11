@@ -41,6 +41,7 @@ export const RECIPE_SCHEMA = {
         nama: { type: 'string' },
         qty: { type: 'number' },
         satuan: { type: 'string' },
+        pengali: { type: 'number', description: 'Angka setelah "x" di baris itu (mis. "400 gr x 3" → 3), 1 kalau tidak ada' },
         tidak_jelas: { type: 'boolean' },
       }),
     },
@@ -60,8 +61,11 @@ Kembalikan JSON sesuai skema:
 export const RECIPE_PROMPT = `Baca resep masakan (dari gambar dan/atau teks). Kembalikan JSON sesuai skema:
 - porsi: jumlah porsi yang dihasilkan resep ini kalau disebut (contoh "untuk 20 porsi"), 0 kalau tidak disebut.
 - items: setiap bahan dengan nama, qty (angka; pecahan seperti 1/2 jadi 0.5; koma desimal jadi titik), satuan apa adanya (g, kg, ml, l, sdm, sdt, lembar, pcs, butir, siung, dll).
+- Kalau takaran ditulis dengan pengali, mis. "400 gr x 3" atau "1 liter x3": qty=400, satuan="gr", pengali=3. Jangan dikalikan sendiri. Tanpa pengali → pengali=1.
+- Judul bagian (mis. "Saus Bechamel", "Isian") bukan bahan; abaikan.
 - Hanya bahan, bukan langkah memasak. Bahan tanpa takaran (mis. "garam secukupnya") tetap dimasukkan dengan qty 0 dan tidak_jelas=true.
-- Jangan menebak. Kalau tidak terbaca jelas, set tidak_jelas=true.
+- Tulisan tangan bisa kurang jelas: tebak nama bahan masakan yang paling masuk akal dan tulis dengan ejaan yang benar
+  (mis. "Susu UAT" → "Susu UHT", "Mozarela" → "Mozzarella", "Tepung Terigo" → "Tepung terigu"). Set tidak_jelas=true hanya kalau tebakan nama atau angkanya masih ragu.
 - Kalau ada bagian "CATATAN PENGGUNA", itu instruksi, BUKAN bahan. Jangan menghitung sendiri: salin aturannya ke aturan_porsi.
   Contoh "1 kg bahan jadi 8 porsi" → ada=true, jumlah=1, satuan="kg", porsi=8, bahan="". "per 500 g macaroni jadi 5 porsi" → jumlah=500, satuan="g", porsi=5, bahan="macaroni".
   Tanpa aturan seperti itu → ada=false, jumlah=0, satuan="", porsi=0, bahan="".
