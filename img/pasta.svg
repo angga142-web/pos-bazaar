@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120">
+  <rect width="160" height="120" fill="#fff4e0"/>
+  <ellipse cx="80" cy="66" rx="66" ry="44" fill="#ffffff" stroke="#d9d2cc" stroke-width="3"/>
+  <ellipse cx="80" cy="66" rx="50" ry="32" fill="#f7f3ef"/>
+  <!-- spaghetti swirl -->
+  <g fill="none" stroke="#f0c04a" stroke-width="3.2" stroke-linecap="round">
+    <path d="M44 70 C50 44 112 42 116 64 C120 86 56 92 52 70 C48 52 104 50 104 66 C104 80 66 82 64 70 C62 60 92 58 92 67"/>
+    <path d="M40 62 C46 40 118 36 122 60"/>
+    <path d="M42 78 C54 96 108 96 120 76"/>
+    <path d="M50 58 C60 46 100 46 110 58"/>
+  </g>
+  <!-- bolognese -->
+  <path d="M62 60 C66 50 96 48 100 60 C102 70 92 74 80 73 C68 72 60 68 62 60 Z" fill="#b8321f"/>
+  <circle cx="72" cy="60" r="3" fill="#7a1d12"/><circle cx="86" cy="57" r="3.4" fill="#7a1d12"/><circle cx="92" cy="65" r="2.6" fill="#7a1d12"/><circle cx="78" cy="67" r="2.4" fill="#7a1d12"/>
+  <ellipse cx="84" cy="52" rx="6" ry="3.5" fill="#3aa349" transform="rotate(-15 84 52)"/>
+  <!-- fork -->
+  <g fill="#8d949b"><rect x="128" y="18" width="5" height="54" rx="2.5" transform="rotate(20 130 45)"/></g>
+</svg>

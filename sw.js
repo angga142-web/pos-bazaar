@@ -1,7 +1,7 @@
 // Service worker: precache semua file → jalan offline. Naikkan VERSION tiap deploy.
-const VERSION = 'pos-bazaar-v6';
+const VERSION = 'pos-bazaar-v7';
 const FILES = ['./', './index.html', './css/app.css', './js/app.js', './js/core.js', './js/db.js', './js/export.js', './js/printer.js', './js/ai.js', './js/ai-schema.js',
-  './vendor/exceljs-4.4.0.min.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
+  './vendor/exceljs-4.4.0.min.js', './manifest.webmanifest', './icons/icon-192.png', './img/lasagna.svg', './img/pasta.svg', './img/mac.svg', './img/menu.svg', './icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));

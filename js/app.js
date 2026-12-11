@@ -51,6 +51,8 @@ function renderTop() {
 }
 
 // ---------- KASIR ----------
+const MENU_IMG = { lasagna: 'img/lasagna.svg', pasta: 'img/pasta.svg', mac: 'img/mac.svg' };
+const menuImg = (m) => m.foto || MENU_IMG[m.id] || 'img/menu.svg';
 function renderKasir() {
   const S = st.S, cart = st.cart;
   const total = S.menu.reduce((a, m) => a + (cart[m.id] || 0) * m.harga, 0);
@@ -61,15 +63,39 @@ function renderKasir() {
   const menus = S.menu.map(m => {
     const p = C.portionsLeft(S, m, stock, cart);
     const lim = bahanById(p.limiter);
-    return `<div class="card menu">
-      <div class="nm">${esc(m.nama)}${showT && kurang[m.id] > 0 ? ` <span class="badge">kurang ${kurang[m.id]}</span>` : ''}</div>
-      <div class="qty"><button data-act="minus" data-id="${m.id}" ${cart[m.id] ? '' : 'disabled'}>−</button>
-        <output>${cart[m.id] || 0}</output><button class="plus" data-act="plus" data-id="${m.id}">+</button></div>
+    return `<div class="mc ${cart[m.id] ? 'on' : ''}">
+      <button class="mimg" data-act="plus" data-id="${m.id}" aria-label="Tambah ${esc(m.nama)}"><img src="${esc(menuImg(m))}" alt="">
+        ${cart[m.id] ? `<span class="cnt">${cart[m.id]}</span>` : ''}</button>
+      <div class="nm">${esc(m.nama)}</div>
       <div class="pr">${fmtRp(m.harga)}</div>
-      <div class="left ${p.n < 10 ? 'low' : ''}">sisa ${p.n} porsi${p.n < 10 && lim ? ` · ${esc(lim.nama)}` : ''}</div>
+      <div class="left ${p.n < 10 ? 'low' : ''}" title="${p.n < 10 && lim ? esc(lim.nama) : ''}">sisa ${p.n}${showT && kurang[m.id] > 0 ? ` · <span class="badge">−${kurang[m.id]}</span>` : ''}</div>
+      <div class="qty"><button data-act="minus" data-id="${m.id}" ${cart[m.id] ? '' : 'disabled'}>−</button>
+        <button class="plus" data-act="plus" data-id="${m.id}">+</button></div>
     </div>`;
   }).join('');
+  const okToday = st.txs.filter(t => t.tanggal === todayKey() && t.status === 'ok');
+  const v = $('#v-kasir');
+  v.innerHTML = `${targetBanner(ts, true)}<div class="mgrid">${menus}</div>
+    <div class="card cart">${lines || '<p class="muted">Ketuk gambar / + untuk menambah.</p>'}
+      <div class="row tot"><button class="btn-sm" data-act="clear" ${total ? '' : 'disabled'} style="flex:none">Kosongkan</button><div class="total num">${fmtRp(total)}</div></div></div>
+    <div class="paybtns">
+      <button class="btn-p" data-act="pay" data-m="qris" ${total ? '' : 'disabled'}>QRIS</button>
+      <button class="btn-g" data-act="pay" data-m="tunai" ${total ? '' : 'disabled'}>Tunai</button>
+    </div>
+    <button class="btn-sm histbtn" data-act="history">📜 Riwayat hari ini · ${okToday.length} trx · ${fmtRp(okToday.reduce((a, t) => a + t.total, 0))}</button>`;
+  fitKasir();
+}
+/** tinggi Kasir = layar − header − nav, supaya tanpa scroll */
+function fitKasir() {
+  const v = $('#v-kasir'); if (!v || v.hidden) return;
+  const main = getComputedStyle($('main')), pb = parseFloat(getComputedStyle(document.body).paddingBottom);
+  const h = window.innerHeight - $('#top').offsetHeight - pb - parseFloat(main.paddingTop) - parseFloat(main.paddingBottom);
+  v.style.height = Math.max(420, h) + 'px';
+}
+window.addEventListener('resize', fitKasir);
+function historyModal() {
   const today = st.txs.filter(t => t.tanggal === todayKey()).sort((a, b) => b.ts - a.ts);
+  const okToday = today.filter(t => t.status === 'ok');
   const hist = today.map(t => `<div class="hist ${t.status}">
       <span class="num">${C.timeStr(t.ts)}</span>
       <span class="tt">${esc(t.items.map(i => `${i.qty} ${i.nama}`).join(', '))}<br>
@@ -79,19 +105,12 @@ function renderKasir() {
         <button class="btn-sm" data-act="reprint" data-id="${t.id}" title="Print ulang">🖨</button>
         ${t.status === 'ok' ? `<button class="btn-sm" data-act="void" data-id="${t.id}">Void</button>` : ''}</span>
     </div>`).join('');
-  const okToday = today.filter(t => t.status === 'ok');
-  $('#v-kasir').innerHTML = `${targetBanner(ts)}${menus}
-    <div class="card">${lines || '<p class="muted">Keranjang kosong — tekan + pada menu.</p>'}
-      <div class="total num">${fmtRp(total)}</div>
-      <div class="paybtns" style="margin-top:10px">
-        <button class="btn-p" data-act="pay" data-m="qris" ${total ? '' : 'disabled'}>QRIS</button>
-        <button class="btn-g" data-act="pay" data-m="tunai" ${total ? '' : 'disabled'}>Tunai</button>
-      </div>
-      ${total ? '<button data-act="clear" style="width:100%;margin-top:8px">Kosongkan</button>' : ''}
-    </div>
-    <h2>Riwayat hari ini <span class="muted">(${okToday.length} trx · ${fmtRp(okToday.reduce((a, t) => a + t.total, 0))})</span></h2>
-    <div class="card" style="padding:0 12px">${hist || '<p class="muted">Belum ada transaksi.</p>'}</div>`;
+  modal(`<div class="row"><h3 style="margin:0">Riwayat hari ini <span class="muted">(${okToday.length} trx · ${fmtRp(okToday.reduce((a, t) => a + t.total, 0))})</span></h3>
+      <button class="btn-sm" data-x="tutup" style="flex:none">Tutup</button></div>
+    ${hist || '<p class="muted">Belum ada transaksi.</p>'}`, true);
+  $('#modal .sheet').onclick = (e) => { if (e.target.closest('[data-x="tutup"]')) closeModal(); };
 }
+
 
 /** status target hari ini (null kalau banner dimatikan / di luar hari acara) */
 function targetToday() {
@@ -99,19 +118,20 @@ function targetToday() {
   if (!S.tampilTarget || d < 1 || d > S.jumlahHari) return null;
   return C.targetStatus(S, st.txs, st.purchases, stock);
 }
-function targetBanner(ts) {
+function targetBanner(ts, compact = false) {
   if (!ts) return '';
   let h = '';
   const a = ts.active;
   if (a) {
     const pct = Math.min(100, ts.omzet / a.target * 100);
-    h += `<div class="tbar ${a.jenis}"><div><b>${a.jenis === 'impas' ? 'Menuju impas' : 'Target utama'}:</b>
+    h += `<div class="tbar ${a.jenis} ${compact ? 'cmp' : ''}"><div><b>${a.jenis === 'impas' ? 'Menuju impas' : 'Target utama'}:</b>
       ${fmtShort(ts.omzet)} / ${fmtShort(a.target, false)} — kurang ${fmtShort(a.kurang)} (±${a.porsiTop} porsi ${esc(a.topNama.toLowerCase())})</div>
       <div class="prog"><i style="width:${pct}%"></i></div>
       ${ts.pace ? `<div class="pace ${ts.pace.delta >= 0 ? 'up' : 'down'}">${ts.pace.delta >= 0 ? `▲ Di atas pace +${fmtShort(ts.pace.delta)}`
         : `▼ Ketinggalan ${fmtShort(-ts.pace.delta)} — perlu ±${ts.pace.perJam} porsi/jam sampai tutup`}</div>` : ''}</div>`;
     const kurangStok = ts.menus.filter(m => m.stokKurang);
-    if (kurangStok.length) h += `<div class="warn">⚠ Stok tidak cukup kejar target: ${kurangStok.map(m => `${esc(m.nama)} kurang ${m.kurang}, stok cukup ${m.bisa}`).join('; ')}</div>`;
+    if (kurangStok.length) h += compact ? `<div class="warn tiny">⚠ Stok kurang untuk target: ${kurangStok.map(m => `${esc(m.nama)} (cukup ${m.bisa})`).join(', ')}</div>`
+      : `<div class="warn">⚠ Stok tidak cukup kejar target: ${kurangStok.map(m => `${esc(m.nama)} kurang ${m.kurang}, stok cukup ${m.bisa}`).join('; ')}</div>`;
   }
   return h;
 }
@@ -606,6 +626,9 @@ function renderAtur() {
       <div class="grid2">${inp(`menu.${i}.harga`, m.harga, 'number', 'Harga jual')}${inp(`menu.${i}.target`, m.target, 'number', 'Target porsi (total)')}</div>
       ${inp(`menu.${i}.targetHari`, m.targetHari, 'number', 'Target porsi per hari (banner)')}
       ${inp(`menu.${i}.bumbu`, m.bumbu, 'number', 'Bumbu flat per porsi (Rp)')}
+      <div class="row" style="margin:6px 0"><img src="${esc(menuImg(m))}" alt="" style="width:96px;height:72px;object-fit:cover;border-radius:10px;flex:none">
+        <label class="btn btn-sm lbtn">📷 Foto menu<input type="file" accept="image/*" data-foto="${i}" hidden></label>
+        ${m.foto ? `<button class="btn-sm" data-act="delfoto" data-i="${i}">Hapus foto</button>` : ''}</div>
       <h3>Resep per porsi</h3>
       ${m.resep.map((r, j) => `<div class="resep-row"><select data-k="menu.${i}.resep.${j}.bahanId" data-t="text">${bahanOpts(r.bahanId)}</select>
         <input data-k="menu.${i}.resep.${j}.qty" data-t="num" inputmode="decimal" value="${r.qty}">
@@ -725,14 +748,14 @@ async function rerenderAturKeepOpen(fn) {
   document.querySelectorAll('#v-atur details').forEach((d, i) => { d.open = res?.open?.[i] ?? open[i]; });
 }
 
-function fileToDataURL(file, maxSide = 1000) {
+function fileToDataURL(file, maxSide = 1000, type = 'image/png') {
   return new Promise((res, rej) => {
     const img = new Image(), url = URL.createObjectURL(file);
     img.onload = () => {
       const k = Math.min(1, maxSide / Math.max(img.width, img.height));
       const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
       const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(url); res(c.toDataURL('image/png'));
+      URL.revokeObjectURL(url); res(c.toDataURL(type, 0.82));
     };
     img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('Gambar tidak bisa dibaca')); };
     img.src = url;
@@ -796,6 +819,8 @@ document.addEventListener('click', async (e) => {
       case 'pay': return b.dataset.m === 'qris' ? payQris() : payTunai();
       case 'void': return voidTx(id);
       case 'reprint': return doPrint(st.txs.find(t => t.id === id));
+      case 'history': return historyModal();
+      case 'delfoto': delete st.S.menu[i].foto; await saveS(); return renderAtur();
       case 'delphoto': bon.photos.splice(i, 1); return renderBelanja();
       case 'bonproc': return processBon();
       case 'bonmanual': bon.photos = []; return openReview({ tanggal: '', toko: '', total_bon: 0, items: [] }, 'manual');
@@ -852,6 +877,11 @@ document.addEventListener('change', async (e) => {
   if (el.id === 'logoFile' && el.files[0]) {
     try { st.S.printer.logo = await fileToDataURL(el.files[0], 384); await saveS(); renderAtur(); toast('Logo tersimpan'); }
     catch (err) { toast(err.message); }
+  }
+  if (el.dataset.foto && el.files[0]) {
+    try { st.S.menu[+el.dataset.foto].foto = await fileToDataURL(el.files[0], 360, 'image/jpeg'); await saveS(); renderAtur(); toast('Foto menu tersimpan'); }
+    catch (err) { toast(err.message); }
+    return;
   }
   if (['bonCam', 'bonGal', 'rcCam', 'rcGal'].includes(el.id) && el.files.length) {
     const isBon = el.id.startsWith('bon'), target = isBon ? bon.photos : rs.photos;

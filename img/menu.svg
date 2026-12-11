@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120">
+  <rect width="160" height="120" fill="#f3eeea"/>
+  <ellipse cx="80" cy="64" rx="56" ry="38" fill="#fff" stroke="#d9d2cc" stroke-width="3"/>
+  <ellipse cx="80" cy="64" rx="40" ry="26" fill="#f7f3ef"/>
+  <text x="80" y="72" font-size="26" text-anchor="middle" font-family="sans-serif" fill="#b3261e">🍽</text>
+</svg>

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120">
+  <rect width="160" height="120" fill="#e7f5ec"/>
+  <!-- cup -->
+  <path d="M34 50 L126 50 L114 108 L46 108 Z" fill="#ffffff" stroke="#c9c2bc" stroke-width="3"/>
+  <path d="M40 66 L120 66" stroke="#e7e1db" stroke-width="2"/>
+  <!-- cheese mound -->
+  <path d="M30 52 C34 26 126 22 130 52 Z" fill="#f6a623"/>
+  <!-- elbow macaroni -->
+  <g fill="none" stroke="#f9d35b" stroke-width="7" stroke-linecap="round">
+    <path d="M44 44 a9 9 0 0 1 14 -8"/><path d="M62 34 a9 9 0 0 1 15 2"/><path d="M84 30 a9 9 0 0 1 12 8"/>
+    <path d="M100 42 a9 9 0 0 1 14 2"/><path d="M54 48 a8 8 0 0 0 14 0"/><path d="M76 46 a8 8 0 0 0 13 -3"/><path d="M96 50 a8 8 0 0 0 12 -2"/>
+  </g>
+  <g fill="none" stroke="#e8a92e" stroke-width="1.5"><path d="M44 44 a9 9 0 0 1 14 -8"/><path d="M84 30 a9 9 0 0 1 12 8"/><path d="M76 46 a8 8 0 0 0 13 -3"/></g>
+  <!-- crumbs / parsley -->
+  <circle cx="70" cy="40" r="1.6" fill="#2e8b3a"/><circle cx="92" cy="44" r="1.6" fill="#2e8b3a"/><circle cx="58" cy="40" r="1.4" fill="#2e8b3a"/><circle cx="104" cy="38" r="1.4" fill="#2e8b3a"/>
+</svg>
