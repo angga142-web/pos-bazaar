@@ -1204,7 +1204,7 @@ function renderAtur() {
         <label class="btn btn-sm lbtn">📷 Foto menu<input type="file" accept="image/*" data-foto="${i}" hidden></label>
         ${m.foto ? `<button class="btn-sm" data-act="delfoto" data-i="${i}">Hapus foto</button>` : ''}</div>
       <h3>Resep per porsi</h3>
-      ${m.resep.map((r, j) => `<div class="resep-row"><select data-k="menu.${i}.resep.${j}.bahanId" data-t="text">${bahanOpts(r.bahanId)}</select>
+      ${m.resep.map((r, j) => `<div class="resep-row"><select data-k="menu.${i}.resep.${j}.bahanId" data-t="text">${bahanOpts(r.bahanId)}<option value="__baru">➕ Bahan baru…</option></select>
         <input data-k="menu.${i}.resep.${j}.qty" data-t="num" inputmode="decimal" value="${r.qty}">
         <button class="btn-sm" data-act="delresep" data-i="${i}" data-j="${j}">✕</button></div>`).join('')}
       <div class="grid2"><button class="btn-sm" data-act="addresep" data-i="${i}">+ Bahan resep</button>
@@ -1323,6 +1323,7 @@ function setPath(obj, path, val) {
 
 async function onSettingChange(el) {
   let v = el.value;
+  if (v === '__baru' && /^menu\.\d+\.resep\.\d+\.bahanId$/.test(el.dataset.k)) return bahanBaruResep(el.dataset.k);
   if (el.dataset.t === 'num') v = parseNum(v);
   if (el.dataset.t === 'bool') v = el.checked;
   if (el.dataset.k === 'jumlahHari') v = Math.max(1, Math.round(v));
@@ -1343,6 +1344,28 @@ async function onSettingChange(el) {
   toast('Tersimpan', 1000);
 }
 
+/** dari baris resep: buat bahan baru lalu langsung pasang ke baris itu */
+function bahanBaruResep(key) {
+  const m = modal(`<h3>➕ Bahan baru untuk resep</h3>
+    <label class="f">Nama bahan<input id="nbNama" autocomplete="off" placeholder="mis. Bawang putih"></label>
+    <div class="grid2"><label class="f">Satuan<select id="nbSat">${SATUAN.map(u => `<option ${u === 'g' ? 'selected' : ''}>${u}</option>`).join('')}</select></label>
+      <label class="f">Kategori<select id="nbKat"><option value="bahan">bahan</option><option value="kemasan">kemasan</option></select></label></div>
+    <label class="f">Harga per satuan (opsional)<input id="nbHarga" inputmode="decimal" placeholder="0"></label>
+    <p class="muted">Stok bahan baru 0. Isi stok lewat bon atau + Stok di tab Stok.</p>
+    <div class="row"><button data-x="batal">Batal</button><button class="btn-p" data-x="ok">Tambah</button></div>`);
+  setTimeout(() => $('#nbNama', m)?.focus(), 50);
+  m.querySelector('.sheet').onclick = async (e) => {
+    const x = e.target.closest('[data-x]')?.dataset.x; if (!x) return;
+    if (x === 'batal') { closeModal(); return rerenderAturKeepOpen(() => {}); } // kembalikan pilihan lama
+    const nama = $('#nbNama', m).value.trim();
+    if (!nama) return toast('Isi nama bahan');
+    const ada = st.S.bahan.find(b => C.normName(b.nama) === C.normName(nama));
+    const b = ada || newBahan(nama, $('#nbSat', m).value, parseNum($('#nbHarga', m).value || '0'), $('#nbKat', m).value);
+    closeModal();
+    await rerenderAturKeepOpen(() => { setPath(st.S, key, b.id); });
+    toast(ada ? `${b.nama} sudah ada — dipakai di resep` : `Bahan ${b.nama} ditambahkan ke resep`, 2500);
+  };
+}
 async function rerenderAturKeepOpen(fn) {
   const open = [...document.querySelectorAll('#v-atur details')].map(d => d.open);
   const res = await fn(open);
