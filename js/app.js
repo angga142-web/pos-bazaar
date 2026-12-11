@@ -811,12 +811,18 @@ async function openReview(data, provider, thumbs = bon.photos.map(p => p.thumb),
   rv = { ...await prepareReview(data, provider, thumbs, gagal), urut }; renderReview();
 }
 /** susun state review dari hasil baca (+ pencocokan AI); silent bila ada signal (jalan di belakang layar) */
+/** AI kadang menaruh ukuran isi di satuan ("250gr") → satuan jadi pcs, ukuran pindah ke nama supaya isi kemasan terhitung */
+function sizeUnit(it) {
+  if (!/^\s*\d/.test(it.satuan || '')) return it;
+  const nama = C.packGrams(it.nama_di_bon) ? it.nama_di_bon : `${it.nama_di_bon} ${it.satuan.trim()}`;
+  return { ...it, nama_di_bon: nama, satuan: 'pcs' };
+}
 async function prepareReview(data, provider, thumbs, gagal = '', signal = null) {
   const r = { tanggal: data.tanggal || todayKey(), toko: data.toko || '', total_bon: data.total_bon || 0, provider, urut: '', gagal,
     kontak: data.kontak_supplier || '', no_po: data.no_po || '', no_sj: data.no_surat_jalan || '', pajak: data.pajak || 0,
     sumber: st.S.sumberTerakhir || '',
     thumbs,
-    items: data.items.map(it => ({ ...it, ...mapRow(it.nama_di_bon, it.satuan) })) };
+    items: data.items.map(sizeUnit).map(it => ({ ...it, ...mapRow(it.nama_di_bon, it.satuan) })) };
   if (!r.items.length) r.items.push(blankBonRow());
   else await smartMatch(r.items, 'nama_di_bon', signal);
   return r;

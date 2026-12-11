@@ -57,11 +57,13 @@ export const RECIPE_SCHEMA = {
 
 export const RECEIPT_PROMPT = `Baca struk/nota belanja pada gambar ini (bisa struk minimarket cetak atau nota tulisan tangan).
 Kembalikan JSON sesuai skema:
-- tanggal: tanggal transaksi format YYYY-MM-DD (kosong "" kalau tidak ada).
+- tanggal: tanggal transaksi format YYYY-MM-DD (kosong "" kalau tidak ada). Bon Indonesia menulis tanggal HARI/BULAN/TAHUN: "11/12/2026" = 11 Desember 2026 → "2026-12-11".
 - toko: nama toko/penjual (kosong "" kalau tidak ada). kontak_supplier: telepon/alamat/email toko kalau tertulis.
 - no_po: nomor PO (bisa tertulis "Customer PO", "PO No", "No. PO"). no_surat_jalan: nomor surat jalan (bisa "No. SJ", "Surat Jalan", "DO", "Delivery Order"). Kosong "" kalau tidak ada.
 - pajak: total PPN/pajak yang tertulis di bon (angka Rupiah), 0 kalau tidak ada. kode_barang per item: kode/SKU/PLU kalau tertulis, kosong kalau tidak.
-- items: setiap baris barang. nama_di_bon persis seperti tertulis; qty angka; satuan apa adanya (kg, g, pack, slop, pcs, btl, dll — kalau tidak tertulis isi "pcs"); harga_satuan dan total dalam Rupiah sebagai angka tanpa titik/koma (contoh 45000).
+- items: setiap baris barang. nama_di_bon persis seperti tertulis; qty angka; satuan = satuan dari qty (kg, g, pack, slop, pcs, btl, dll — kalau tidak tertulis isi "pcs"); harga_satuan dan total dalam Rupiah sebagai angka tanpa titik/koma (contoh 45000).
+  Ukuran isi kemasan di nama ("250gr", "1 kg", "500 ML") BUKAN satuan: biarkan di nama_di_bon, satuan="pcs". Contoh 4× "Daging Giling 250gr" → qty=4, satuan="pcs".
+- Barang yang sama bisa tercetak beberapa baris (di-scan berkali-kali). Hitung SEMUA baris: gabung jadi satu item dengan qty = jumlah baris dan total = jumlah semua barisnya. Jangan ada baris terlewat; cocokkan dengan "Jumlah barang" kalau tertulis.
 - Abaikan baris diskon/pajak/kembalian/tunai sebagai item.
 - total_bon = jumlah AKHIR yang dibayar SETELAH pajak & diskon (biasanya "Nilai yang harus dibayar", "Grand total", "Total bayar", "Total").
   BUKAN subtotal sebelum pajak ("Jumlah harga jual", "Subtotal", "DPP", "Nilai sebelum pajak"). 0 kalau tidak ada.
