@@ -400,7 +400,7 @@ function renderBelanja() {
       <div style="flex:1"><b>${esc(b.toko || 'Tanpa nama toko')}</b><br><span class="muted">${esc(b.tanggal)} · ${b.nMasuk} masuk stok / ${b.items.length} baris · ${esc(AI.PROVIDER_LABEL[b.provider] || 'manual')}</span></div>
       <b class="num">${fmtRp(b.total)}</b></div>`).join('');
   $('#v-belanja').innerHTML = `<h2>Foto bon belanja</h2><div class="card">
-      <div class="grid2"><label class="btn btn-p lbtn">📷 Foto bon<input type="file" accept="image/*" capture="environment" id="bonCam" hidden></label>
+      <div class="grid2"><button class="btn-p" data-act="boncam">📷 Foto bon</button><input type="file" accept="image/*" capture="environment" id="bonCam" hidden>
         <label class="btn lbtn">🖼 Galeri<input type="file" accept="image/*" multiple id="bonGal" hidden></label></div>
       <p class="muted">Bisa pilih beberapa foto sekaligus dari Galeri, atau foto berkali-kali. Tiap foto dibaca sebagai bon sendiri.</p>
       ${thumbs ? `<div class="phs">${thumbs}</div>` : ''}
@@ -457,6 +457,32 @@ function nextQueued() {
   if (!it) { bon.queue = null; return false; }
   openReview(it.data, it.provider, it.thumbs, `${bon.qTotal - bon.queue.length}/${bon.qTotal}`, it.gagal);
   return true;
+}
+
+/** kamera di dalam aplikasi: jepret beberapa bon berturut-turut tanpa keluar ke app kamera */
+async function bonCamera() {
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+  } catch (e) { toast('Kamera tidak bisa dibuka — pakai kamera bawaan (1 foto per jepret)', 3500); return $('#bonCam').click(); }
+  const n0 = bon.photos.length;
+  const m = modal(`<div class="cam"><video playsinline autoplay muted></video><div class="camflash"></div></div>
+    <div class="phs" id="camPh"></div>
+    <div class="camctl"><button data-x="done">Selesai</button><button class="btn-p camshot" data-x="shot">📸 Jepret</button></div>
+    <p class="muted" style="text-align:center;margin:4px 0 0">Tiap jepretan = 1 bon. Jepret terus, lalu tekan Selesai.</p>`, true);
+  const v = $('video', m); v.srcObject = stream;
+  const stop = () => stream.getTracks().forEach(t => t.stop());
+  const thumbs = () => { $('#camPh', m).innerHTML = bon.photos.slice(n0).map(p => `<div class="ph"><img src="${p.thumb}" alt=""></div>`).join('');
+    $('[data-x="done"]', m).textContent = `Selesai (${bon.photos.length - n0})`; };
+  m.querySelector('.sheet').onclick = async (e) => {
+    const x = e.target.closest('[data-x]')?.dataset.x; if (!x) return;
+    if (x === 'done') { stop(); closeModal(); return renderBelanja(); }
+    if (!v.videoWidth) return;
+    const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0);
+    $('.camflash', m).classList.remove('go'); void m.offsetWidth; $('.camflash', m).classList.add('go');
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92));
+    try { bon.photos.push(await AI.compressImage(blob)); thumbs(); } catch (err) { toast(err.message); }
+  };
 }
 
 // --- baris mapping bahan (dipakai review bon & resep) ---
@@ -931,6 +957,7 @@ document.addEventListener('click', async (e) => {
       case 'delfoto': delete st.S.menu[i].foto; await saveS(); return renderAtur();
       case 'delphoto': bon.photos.splice(i, 1); return renderBelanja();
       case 'bonproc': return processBon();
+      case 'boncam': return bonCamera();
       case 'boncsv': return exportBonCSV(st.S, st.bons);
       case 'bonmanual': bon.photos = []; return openReview({ tanggal: '', toko: '', total_bon: 0, items: [] }, 'manual');
       case 'resepai': return recipeInput(i);

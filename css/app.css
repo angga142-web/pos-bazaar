@@ -200,3 +200,12 @@ textarea { min-height: 120px; }
 .simbtn { font-weight: 700; }
 .simbtn.on { border: 0; color: #fff; font-weight: 800; letter-spacing: .3px; text-shadow: 0 1px 2px #000c;
   background: repeating-linear-gradient(-45deg, #f2b705 0 14px, #c62828 14px 28px); }
+/* kamera beruntun untuk foto bon */
+.cam { position: relative; flex: 1 1 auto; min-height: 0; background: #000; border-radius: 12px; overflow: hidden; }
+.cam video { width: 100%; height: 100%; object-fit: contain; display: block; }
+.camflash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+.camflash.go { animation: camflash .25s ease-out; } @keyframes camflash { from { opacity: .8; } to { opacity: 0; } }
+#camPh { flex: none; flex-wrap: nowrap; overflow-x: auto; min-height: 0; }
+#camPh .ph img { width: 48px; height: 64px; }
+.camctl { flex: none; display: grid; grid-template-columns: 1fr 2fr; gap: 10px; margin-top: 8px; }
+.camctl button { min-height: 64px; font-size: 1.15rem; }
