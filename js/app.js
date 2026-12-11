@@ -581,7 +581,7 @@ async function testOllama() {
     const ada = models.some(n => n === want || n === want + ':latest');
     out.innerHTML = ada ? `✓ Terhubung · model <b>${esc(want)}</b> tersedia` :
       `<span class="red">⚠ Terhubung, tapi model ${esc(want)} belum ada. Jalankan di PC: <b>ollama pull ${esc(want)}</b></span><br>Tersedia: ${esc(models.join(', ') || '-')}`;
-  } catch (e) { out.innerHTML = `<span class="red">✗ ${esc(e.name === 'TimeoutError' ? 'Waktu habis' : e.message)}</span> — cek Tailscale, URL, dan OLLAMA_ORIGINS (lihat README).`; }
+  } catch (e) { out.innerHTML = `<span class="red">✗ ${esc(e.name === 'TimeoutError' ? 'Waktu habis' : e.message)}</span> — cek Tailscale aktif di HP, URL, dan OLLAMA_ORIGINS. Kalau Chrome menanyakan izin <b>perangkat di jaringan lokal</b>, pilih <b>Izinkan</b> (atau Setelan situs → Akses jaringan lokal).`; }
 }
 async function testWorker() {
   const out = $('#workerRes'); out.textContent = 'Menghubungi…';
