@@ -28,6 +28,13 @@ export const RECIPE_SCHEMA = {
   type: 'object',
   properties: {
     porsi: { type: 'number', description: 'Jumlah porsi yang dihasilkan resep, 0 kalau tidak disebut' },
+    aturan_porsi: item({ // dari catatan pengguna; hitungannya dikerjakan aplikasi, bukan AI
+      ada: { type: 'boolean', description: 'true kalau catatan pengguna menyebut hasil porsi per jumlah bahan' },
+      jumlah: { type: 'number', description: 'Jumlah bahan acuan, mis. 1 dari "1 kg bahan jadi 8 porsi"' },
+      satuan: { type: 'string', description: 'Satuan acuan: g, kg, ml, l, ons' },
+      porsi: { type: 'number', description: 'Porsi yang dihasilkan per jumlah acuan itu' },
+      bahan: { type: 'string', description: 'Nama bahan acuan kalau disebut (mis. "per kg macaroni"), kosong kalau semua bahan' },
+    }),
     items: {
       type: 'array',
       items: item({
@@ -38,7 +45,7 @@ export const RECIPE_SCHEMA = {
       }),
     },
   },
-  required: ['porsi', 'items'],
+  required: ['porsi', 'aturan_porsi', 'items'],
   additionalProperties: false,
 };
 
@@ -54,4 +61,8 @@ export const RECIPE_PROMPT = `Baca resep masakan (dari gambar dan/atau teks). Ke
 - porsi: jumlah porsi yang dihasilkan resep ini kalau disebut (contoh "untuk 20 porsi"), 0 kalau tidak disebut.
 - items: setiap bahan dengan nama, qty (angka; pecahan seperti 1/2 jadi 0.5; koma desimal jadi titik), satuan apa adanya (g, kg, ml, l, sdm, sdt, lembar, pcs, butir, siung, dll).
 - Hanya bahan, bukan langkah memasak. Bahan tanpa takaran (mis. "garam secukupnya") tetap dimasukkan dengan qty 0 dan tidak_jelas=true.
-- Jangan menebak. Kalau tidak terbaca jelas, set tidak_jelas=true.`;
+- Jangan menebak. Kalau tidak terbaca jelas, set tidak_jelas=true.
+- Kalau ada bagian "CATATAN PENGGUNA", itu instruksi, BUKAN bahan. Jangan menghitung sendiri: salin aturannya ke aturan_porsi.
+  Contoh "1 kg bahan jadi 8 porsi" → ada=true, jumlah=1, satuan="kg", porsi=8, bahan="". "per 500 g macaroni jadi 5 porsi" → jumlah=500, satuan="g", porsi=5, bahan="macaroni".
+  Tanpa aturan seperti itu → ada=false, jumlah=0, satuan="", porsi=0, bahan="".
+- qty dan satuan bahan tetap seperti tertulis di resep (jangan dikonversi, jangan dibagi per porsi).`;

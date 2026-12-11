@@ -516,7 +516,7 @@ async function saveReview() {
 
 // --- resep dari foto / teks ---
 function recipeInput(i) {
-  if (i !== undefined && rs.i !== i) { rs.i = i; rs.photos = []; rs.text = ''; rs.porsi = 1; }
+  if (i !== undefined && rs.i !== i) { rs.i = i; rs.photos = []; rs.text = ''; rs.porsi = 1; rs.catatan = ''; }
   const menu = st.S.menu[rs.i];
   const m = modal(`<h3>Resep ${esc(menu.nama)} dari foto / teks</h3>
     <label class="f">Resep ini untuk berapa porsi?<input id="rcPorsi" inputmode="numeric" value="${rs.porsi}"></label>
@@ -524,11 +524,12 @@ function recipeInput(i) {
     <div class="grid2"><label class="btn lbtn">📷 Foto resep<input type="file" accept="image/*" capture="environment" id="rcCam" hidden></label>
       <label class="btn lbtn">🖼 Galeri<input type="file" accept="image/*" multiple id="rcGal" hidden></label></div>
     <div class="phs" id="rcPh">${rs.photos.map(p => `<div class="ph"><img src="${p.thumb}" alt=""></div>`).join('')}</div>
+    <label class="f">Catatan untuk AI (opsional)<textarea id="rcNote" rows="2" placeholder="mis. 1 kg bahan jadi 8 porsi — hitung per porsinya">${esc(rs.catatan || '')}</textarea></label>
     <div class="grid2" style="margin-top:10px"><button class="btn-p" data-x="ai">Baca dengan AI</button><button data-x="local">Baca teks (tanpa AI)</button></div>
     <button data-x="batal" style="width:100%;margin-top:8px">Batal</button>`);
   m.querySelector('.sheet').onclick = async (e) => {
     const x = e.target.closest('[data-x]')?.dataset.x; if (!x) return;
-    rs.text = $('#rcText').value; rs.porsi = Math.max(1, parseNum($('#rcPorsi').value) || 1);
+    rs.text = $('#rcText').value; rs.catatan = $('#rcNote').value.trim(); rs.porsi = Math.max(1, parseNum($('#rcPorsi').value) || 1);
     if (x === 'batal') { rs.photos = []; return closeModal(); }
     if (x === 'local') {
       if (!rs.text.trim()) return toast('Tulis resepnya dulu');
@@ -536,13 +537,15 @@ function recipeInput(i) {
     }
     if (!rs.text.trim() && !rs.photos.length) return toast('Foto atau tulis resepnya dulu');
     try {
-      const res = await aiWithLoading('recipe', { images: rs.photos.map(p => p.b64), text: rs.text }, 'Membaca resep');
+      const text = rs.text + (rs.catatan ? `\n\nCATATAN PENGGUNA (instruksi, bukan bahan): ${rs.catatan}` : '');
+      const res = await aiWithLoading('recipe', { images: rs.photos.map(p => p.b64), text }, 'Membaca resep');
       openRecipeReview(res.data, res.provider);
     } catch (err) { toast('Gagal baca resep: ' + err.message, 7000); recipeInput(); }
   };
 }
 function openRecipeReview(data, provider) {
-  rs.rv = { porsi: data.porsi > 0 ? data.porsi : rs.porsi, provider, ganti: true,
+  const hit = C.porsiDariAturan(data.items, data.aturan_porsi);
+  rs.rv = { porsi: hit?.porsi > 0 ? hit.porsi : data.porsi > 0 ? data.porsi : rs.porsi, hitungan: hit?.teks || '', provider, ganti: true,
     items: data.items.map(it => { const r = { ...it, ...mapRow(it.nama, it.satuan) }; if (!(it.qty > 0)) r.map = '__abaikan'; return r; }) };
   renderRecipeReview();
 }
@@ -561,6 +564,7 @@ function renderRecipeReview() {
   const m = $('#modal'), keep = m.querySelector('.sheet')?.scrollTop || 0;
   modal(`<h3>Review resep ${esc(menu.nama)} <span class="muted">· ${esc(AI.PROVIDER_LABEL[R.provider] || 'teks')}</span></h3>
     <label class="f">Resep ini untuk berapa porsi?<input data-rrh="porsi" inputmode="numeric" value="${R.porsi}"></label>
+    ${R.hitungan ? `<p class="muted" style="margin:-4px 0 8px;font-size:.85rem">🧮 Dari catatan: ${esc(R.hitungan)} — cek dulu, angka porsi bisa diubah.</p>` : ''}
     ${rows}<button class="btn-sm" data-x="add" style="width:100%">+ Bahan</button>
     <label class="chk"><input type="checkbox" id="rrGanti" ${R.ganti ? 'checked' : ''}><span>Ganti bahan resep lama (kemasan tetap). Kalau tidak dicentang: hanya tambah / perbarui bahan yang sama</span></label>
     <p class="muted">Bahan "Abaikan" tidak dilacak stok (masukkan biayanya ke bumbu flat).</p>

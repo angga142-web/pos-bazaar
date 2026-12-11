@@ -112,7 +112,7 @@ function mergeRecipe(parts) {
     const row = { nama: String(it.nama || '').trim(), qty: num(it.qty), satuan: String(it.satuan || '').trim(), tidak_jelas: !!it.tidak_jelas };
     const key = JSON.stringify(row); if (seen.has(key) || !row.nama) continue; seen.add(key); items.push(row);
   }
-  return { porsi: parts.map(p => num(p.porsi)).find(n => n > 0) || 0, items };
+  return { porsi: parts.map(p => num(p.porsi)).find(n => n > 0) || 0, aturan_porsi: parts.map(p => p.aturan_porsi).find(a => a?.ada) || null, items };
 }
 
 /**

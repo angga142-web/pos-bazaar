@@ -341,6 +341,21 @@ export function unitFactor(S, fromUnit, bahan) {
   return null;
 }
 
+/** "1 kg bahan jadi 8 porsi" → total porsi resep. Dihitung di sini (pasti), AI hanya membaca aturannya. */
+const BERAT = { kg: 1000, g: 1, ons: 100, l: 1000, ml: 1 }; // 1 ml dianggap ≈ 1 g
+export function porsiDariAturan(items, a) {
+  const per = BERAT[normUnit(a?.satuan)];
+  if (!a?.ada || !per || !(a.jumlah > 0) || !(a.porsi > 0)) return null;
+  const nb = normName(a.bahan);
+  const dasar = items.filter(it => !nb || normName(it.nama).includes(nb) || nb.includes(normName(it.nama)) || similarity(it.nama, a.bahan) >= 0.6);
+  let total = 0; const lewat = [];
+  for (const it of dasar) { const k = BERAT[normUnit(it.satuan)]; if (k && it.qty > 0) total += it.qty * k; else if (it.qty > 0) lewat.push(it.nama); }
+  if (!(total > 0)) return null;
+  const n = Math.floor(total / (a.jumlah * per) * a.porsi + 1e-9);
+  const f = (x) => x.toLocaleString('id-ID', { maximumFractionDigits: 2 });
+  return { porsi: n, teks: `${a.bahan || 'semua bahan'} ${f(total / per)} ${normUnit(a.satuan)} ÷ ${f(a.jumlah)} ${normUnit(a.satuan)} × ${f(a.porsi)} porsi = ${n} porsi`
+    + (lewat.length ? ` (tidak dihitung karena bukan satuan berat/volume: ${lewat.join(', ')})` : '') };
+}
 const UNIT_WORDS = 'g gr gram kg kilo ml l lt liter ltr sdm sdt lembar lbr pcs pc buah bh butir siung slice pack pak sachet btl botol cup tray ons'.split(' ');
 const qtyVal = (s) => { s = s.replace(',', '.'); if (s.includes('/')) { const [a, b] = s.split('/').map(Number); return b ? a / b : 0; } return parseFloat(s) || 0; };
 /** parser resep teks sederhana (tanpa AI): satu bahan per baris */
