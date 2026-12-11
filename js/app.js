@@ -414,7 +414,8 @@ function renderBelanja() {
   const prov = aiLabel();
   const thumbs = bon.photos.map((p, i) => `<div class="ph"><img src="${p.thumb}" alt=""><button data-act="delphoto" data-i="${i}">✕</button></div>`).join('');
   const hist = [...st.bons].sort((a, b) => b.ts - a.ts).map(b => `<div class="bon"><div class="thumbs">${(b.thumbs || []).slice(0, 3).map(t => `<img src="${t}" alt="">`).join('')}</div>
-      <div style="flex:1"><b>${esc(b.toko || 'Tanpa nama toko')}</b><br><span class="muted">${esc(b.tanggal)} · ${b.nMasuk} masuk stok / ${b.items.length} baris · ${esc(AI.PROVIDER_LABEL[b.provider] || 'manual')}${b.sumberDana ? ` · dana: ${esc(b.sumberDana)}` : ''}</span></div>
+      <div style="flex:1"><b>${esc(b.toko || 'Tanpa nama toko')}</b><br><span class="muted">${esc(b.tanggal)} · ${b.nMasuk} masuk stok / ${b.items.length} baris · ${esc(AI.PROVIDER_LABEL[b.provider] || 'manual')}${b.sumberDana ? ` · dana: ${esc(b.sumberDana)}` : ''}</span>
+        <br><button class="btn-sm" data-act="bonsd" data-id="${b.id}" style="margin-top:4px;${b.sumberDana ? '' : 'color:var(--red)'}">${b.sumberDana ? '✎ Ubah sumber dana' : '⚠ Isi sumber dana'}</button></div>
       <b class="num">${fmtRp(b.total)}</b></div>`).join('');
   $('#v-belanja').innerHTML = `<h2>Foto bon belanja</h2><div class="card">
       <div class="grid2"><button class="btn-p" data-act="boncam">📷 Foto bon</button><input type="file" accept="image/*" capture="environment" id="bonCam" hidden>
@@ -536,6 +537,25 @@ function newBahan(nama, satuan, harga, kategori) {
 function rememberUnit(satuan, bahan, factor) {
   const f = C.normUnit(satuan);
   if (f && f !== C.normUnit(bahan.satuan) && factor > 0) st.S.konversi[`${f}>${bahan.id}`] = factor;
+}
+
+/** isi / ubah sumber dana bon yang sudah tersimpan (ikut ke stok masuk dari bon itu) */
+function bonSumberModal(id) {
+  const b = st.bons.find(x => x.id === id), list = st.S.sumberDana || [];
+  const m = modal(`<h3>Sumber dana · ${esc(b.toko || 'Tanpa nama')} ${fmtRp(b.total)}</h3>
+    <label class="f">Sumber dana<input id="bsd" value="${esc(b.sumberDana || st.S.sumberTerakhir || '')}" autocomplete="off"></label>
+    ${list.length ? `<div class="chips sd">${list.map(d => `<button type="button" data-x="sd" data-v="${esc(d)}">${esc(d)}</button>`).join('')}</div>` : ''}
+    <div class="row"><button data-x="batal">Batal</button><button class="btn-p" data-x="ok">Simpan</button></div>`);
+  m.querySelector('.sheet').onclick = async (e) => {
+    const x = e.target.closest('[data-x]'); if (!x) return;
+    if (x.dataset.x === 'sd') { $('#bsd').value = x.dataset.v; return; }
+    if (x.dataset.x === 'batal') return closeModal();
+    const v = $('#bsd').value.trim(); if (!v) return toast('Isi sumber dana dulu');
+    b.sumberDana = v; await DB.put('bons', b);
+    for (const p of st.purchases.filter(p => p.bonId === id)) { p.sumberDana = v; await DB.put('purchases', p); }
+    st.S.sumberDana = list; if (!list.some(d => d.toLowerCase() === v.toLowerCase())) list.push(v);
+    st.S.sumberTerakhir = v; await saveS(); closeModal(); refresh(); toast('Sumber dana tersimpan');
+  };
 }
 
 // --- review bon ---
@@ -1030,6 +1050,7 @@ document.addEventListener('click', async (e) => {
       case 'bonproc': return processBon();
       case 'boncam': return bonCamera();
       case 'boncsv': return exportBonCSV(st.S, st.bons);
+      case 'bonsd': return bonSumberModal(id);
       case 'bonmanual': bon.photos = []; return openReview({ tanggal: '', toko: '', total_bon: 0, items: [] }, 'manual');
       case 'resepai': return recipeInput(i);
       case 'aturopen': st.aturSub = id; history.pushState({ atur: id }, ''); renderAtur(); return window.scrollTo(0, 0);
