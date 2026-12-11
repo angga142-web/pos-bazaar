@@ -99,3 +99,9 @@ export const ISI_PROMPT = `Untuk tiap baris, perkirakan isi kemasan barang dalam
 - gram_per_satuan_bahan: berat SATU satuan bahan dalam gram — bukan berat seluruh kemasan (mis. 1 lembar lasagna kering ±18-20 g, 1 butir telur ±60 g, 1 slice keju ±20 g). 0 kalau tidak relevan / tidak tahu.
 - isi_per_satuan_bon: kalau tahu langsung jumlahnya tanpa berat (mis. 1 slop sendok = 10 pcs? 1 tray telur = 30 butir, 1 pack isi 50 pcs kalau tertulis), isi angkanya. 0 kalau tidak tahu.
 - alasan: singkat (maks 10 kata). Jangan menghitung pembagian sendiri.`;
+
+export const CEK_HARGA_PROMPT = `Kamu memeriksa data stok usaha pasta di Indonesia. Untuk tiap bahan ada harga per SATU satuan (per g, per ml, per pcs, per lembar, ...).
+Tandai HANYA bahan yang harganya jelas tidak wajar untuk harga pasar Indonesia (kira-kira >5× terlalu mahal atau terlalu murah), atau satuannya janggal untuk barang itu.
+Patokan kasar: daging giling ±Rp100-180/g, keju ±Rp80-250/g, pasta kering ±Rp20-60/g, lasagna sheet kering ±Rp800-2.000/lembar, susu ±Rp15-30/ml, bumbu kering ±Rp100-600/g, kemasan ±Rp300-5.000/pcs.
+- wajar_min / wajar_max: rentang harga wajar per SATU satuan itu dalam Rupiah (angka).
+- masalah: singkat (maks 12 kata). Bahan yang wajar jangan dimasukkan. Kalau semua wajar, hasil kosong.`;

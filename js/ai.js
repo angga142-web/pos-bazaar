@@ -1,5 +1,5 @@
 // Baca foto bon / resep: Ollama di PC (utama) + Claude via Cloudflare Worker (fallback)
-import { RECEIPT_SCHEMA, RECIPE_SCHEMA, RECEIPT_PROMPT, RECIPE_PROMPT, MATCH_PROMPT, ISI_PROMPT } from './ai-schema.js';
+import { RECEIPT_SCHEMA, RECIPE_SCHEMA, RECEIPT_PROMPT, RECIPE_PROMPT, MATCH_PROMPT, ISI_PROMPT, CEK_HARGA_PROMPT } from './ai-schema.js';
 import { similarity } from './core.js';
 
 const JOBS = {
@@ -166,6 +166,23 @@ export async function matchItems(S, rows, signal) {
   const out = new Map();
   for (const h of parseJSON(raw)?.hasil || []) { const i = pas(h); if (i !== null && ids.includes(h.bahan_id) && !out.has(i)) out.set(i, { ...h, i }); }
   return [...out.values()];
+}
+
+/** cek harian: harga per satuan yang tidak wajar. rows [{ id, nama, satuan, avg, beli }] → [{ bahan_id, masalah }] */
+export async function cekHarga(S, rows, signal) {
+  const cfg = S.ai;
+  if (!trimUrl(cfg.ollamaUrl) || !rows.length) return null;
+  const ids = rows.map(r => r.id);
+  const schema = { type: 'object', additionalProperties: false, required: ['hasil'], properties: { hasil: { type: 'array', items: {
+    type: 'object', additionalProperties: false, required: ['bahan_id', 'wajar_min', 'wajar_max', 'masalah'],
+    properties: { bahan_id: { type: 'string', enum: ids }, wajar_min: { type: 'number' }, wajar_max: { type: 'number' }, masalah: { type: 'string' } } } } } };
+  const list = rows.map(r => `${r.id} | ${r.nama} | per ${r.satuan} | rata-rata Rp${Math.round(r.avg * 100) / 100} | beli terakhir Rp${Math.round(r.beli * 100) / 100}`).join('\n');
+  const raw = await ollamaChat(cfg, { schema }, `${CEK_HARGA_PROMPT}\n\nBAHAN (id | nama | satuan | harga rata-rata per satuan | harga beli terakhir per satuan):\n${list}`, null, signal);
+  // AI hanya memberi rentang harga wajar; aplikasi yang memutuskan: ditandai kalau meleset > 3× (AI kecil sering alarm palsu)
+  return (parseJSON(raw)?.hasil || []).filter(h => {
+    const r = rows.find(x => x.id === h.bahan_id), lo = num(h.wajar_min), hi = num(h.wajar_max);
+    return r && lo > 0 && hi >= lo && (r.avg > hi * 3 || r.avg < lo / 3);
+  }).map(h => ({ bahan_id: h.bahan_id, lo: num(h.wajar_min), hi: num(h.wajar_max), masalah: `${h.masalah} (wajar ±Rp${num(h.wajar_min)}-${num(h.wajar_max)})` }));
 }
 
 /** perkiraan isi kemasan: rows [{ i, nama, satuan, bahan, satuanBahan }] → [{ i, gram_per_satuan_bahan, isi_per_satuan_bon, alasan }] */

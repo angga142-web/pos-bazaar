@@ -227,3 +227,4 @@ details.tday > summary { cursor: pointer; padding: 4px 0; }
 /* Stok: perbaiki bahan */
 button.lnk { all: unset; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
 tr.cek td:first-child { background: #fff8e1; } .cekm { display: block; font-size: .72rem; color: #8a6d00; }
+.card.anom { border: 2px solid var(--amber); }

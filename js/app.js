@@ -270,13 +270,44 @@ function renderStok() {
       ${p.hargaSebelum != null && Math.abs(p.hargaSesudah - p.hargaSebelum) > 1e-9 ? ` · harga ${fmtPrice(p.hargaSebelum)} → ${fmtPrice(p.hargaSesudah)}` : ''}<br><span class="muted">oleh <b>${esc(p.admin || '?')}</b> · ${esc(p.alasan || '')}</span></span><span class="num ${p.total < 0 ? 'red' : ''}">${fmtRp(p.total)}</span></div>`).join('');
   const masuk = [...st.purchases].filter(p => !p.koreksi).sort((a, b) => b.ts - a.ts).slice(0, 15).map(p =>
     `<div class="kv"><span>${esc(p.tanggal)} · ${esc(bahanById(p.bahanId)?.nama || p.bahanId)} +${fmtNum(p.qty)} ${esc(p.satuan || '')}<br><span class="muted">${esc(p.toko || '')}</span></span><span class="num">${fmtRp(p.total)}</span></div>`).join('');
-  $('#v-stok').innerHTML = `${simWarn()}<h2>Porsi yang masih bisa dibuat</h2><div class="card">${porsi}</div>
+  $('#v-stok').innerHTML = `${simWarn()}${anomaliCard()}<h2>Porsi yang masih bisa dibuat</h2><div class="card">${porsi}</div>
     ${lows.length ? `<div class="warn err">⚠ Sisa &lt; 10%: ${lows.map(b => esc(b.nama)).join(', ')}</div>` : ''}
     <h2>Bahan <span class="muted">· nilai sisa ${fmtRp(nilai)}</span></h2>
     ${nCek ? `<div class="warn">🔧 ${nCek} bahan perlu dicek (satuan aneh / nama dari bon). Ketuk nama bahan untuk perbaiki.</div>` : '<p class="muted">Ketuk nama bahan untuk ganti nama, satuan, gabung, atau hapus.</p>'}
     <div class="tbl-wrap"><table><thead><tr><th>Bahan</th><th class="n">Sisa</th><th>Sat.</th><th class="n">Awal</th><th class="n">Masuk</th><th class="n">Terpakai</th><th class="n">Harga rata²</th><th class="n">Nilai sisa</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
     <h2>Stok masuk terakhir</h2><div class="card">${masuk || '<p class="muted">Belum ada.</p>'}</div>
     <h2>Riwayat edit stok / harga</h2><div class="card">${kor || '<p class="muted">Belum ada. Pakai tombol ✎ Edit stok/harga kalau stok fisik atau harga beda dengan sistem.</p>'}</div>`;
+}
+
+/** kartu cek anomali di atas tab Stok: aturan pasti (selalu) + hasil cek harga AI harian */
+function anomaliCard() {
+  const S = st.S, an = C.cekAnomali(S, stock, st.purchases), ai = (S.anomaliAI?.hasil || []).filter(h => bahanById(h.bahan_id) && stock[h.bahan_id]
+    && (!(h.hi > 0) || stock[h.bahan_id].avg > h.hi * 3 || stock[h.bahan_id].avg < h.lo / 3)); // sudah diperbaiki → hilang
+  const kapan = S.anomaliAI?.ts ? `${new Date(S.anomaliAI.ts).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })} ${C.timeStr(S.anomaliAI.ts)}` : 'belum pernah';
+  const fix = (id) => id && bahanById(id) ? `<button class="btn-sm" data-act="koreksi" data-id="${id}" style="flex:none">✎ Perbaiki</button>` : '';
+  const row = (lvl, judul, detail, id, ab = '') => `<div class="kv"><span>${lvl === 'err' ? '🔴' : '🟡'} <b>${esc(judul)}</b>${detail ? `<br><span class="muted" style="font-size:.8rem">${esc(detail)}</span>` : ''}</span>
+    <span style="flex:none">${fix(id)}${ab ? ` <button class="btn-sm" data-act="aiabaikan" data-id="${ab}">Abaikan</button>` : ''}</span></div>`;
+  const n = an.length + ai.length;
+  return `<div class="card ${n ? 'anom' : ''}"><h3 style="margin-top:0">🔎 Cek anomali ${n ? `· ${n} temuan` : '· ✓ aman'}</h3>
+    ${an.map(a => row(a.lvl, a.judul, a.detail, a.bahanId)).join('')}
+    ${ai.map(h => row('warn', `${bahanById(h.bahan_id).nama} (AI)`, h.masalah, h.bahan_id, h.bahan_id)).join('')}
+    <div class="row" style="align-items:center"><span class="muted" style="flex:1;font-size:.8rem">Cek harga AI (Ollama) otomatis 1× sehari · terakhir ${kapan}</span>
+      ${S.ai.ollamaUrl ? `<button class="btn-sm" data-act="cekai" style="flex:none">Cek sekarang</button>` : ''}</div></div>`;
+}
+let cekJalan = false;
+/** cek harga dengan Ollama, maksimal 1× sehari (kecuali dipaksa); diam-diam kalau PC tidak terjangkau */
+async function cekHarian(paksa = false) {
+  const S = st.S;
+  if (cekJalan || !S.ai.ollamaUrl || (!paksa && Date.now() - (S.anomaliAI?.ts || 0) < 864e5)) return;
+  cekJalan = true; if (paksa) toast('AI memeriksa harga…', 3000);
+  try {
+    const rows = S.bahan.filter(b => stock[b.id]).map(b => ({ id: b.id, nama: b.nama, satuan: b.satuan, avg: stock[b.id].avg, beli: stock[b.id].lastPrice }));
+    const hasil = await AI.cekHarga(S, rows) || [];
+    S.anomaliAI = { ts: Date.now(), hasil }; await saveS();
+    if (st.view === 'stok') renderStok();
+    if (hasil.length || paksa) toast(hasil.length ? `🔎 Cek harian AI: ${hasil.length} harga tidak wajar — lihat tab Stok` : 'Cek AI: semua harga wajar', 5000);
+  } catch (e) { if (paksa) toast('Cek AI gagal: ' + e.message, 5000); }
+  finally { cekJalan = false; }
 }
 
 /** alasan bahan perlu dicek, '' kalau wajar */
@@ -395,7 +426,7 @@ function koreksiModal(id) {
   const hitung = () => {
     const f = val('#kfis', s.sisa), h = val('#kh', s.avg);
     if (f === null || h === null) return null;
-    const d = f - s.sisa, total = Math.round(f * h - s.nilai); // nilai baru = stok fisik × harga baru
+    const d = f - s.sisa, total = f * h - s.nilai; // nilai baru = stok fisik × harga baru (tidak dibulatkan: stok kecil → harga rata² tetap tepat)
     return { f, h, d, total, ubahQty: Math.abs(d) > 1e-9, ubahHarga: Math.abs(h - s.avg) > 1e-9 };
   };
   const info = () => {
@@ -1540,6 +1571,8 @@ document.addEventListener('click', async (e) => {
       case 'dellain': return rerenderAturKeepOpen(() => { st.S.booth.lain.splice(+b.dataset.j, 1); });
       case 'addstock': return addStockModal(id);
       case 'koreksi': return koreksiModal(id);
+      case 'cekai': return cekHarian(true);
+      case 'aiabaikan': st.S.anomaliAI.hasil = st.S.anomaliAI.hasil.filter(h => h.bahan_id !== id); await saveS(); return renderStok();
       case 'xlsx': b.disabled = true; toast('Membuat Excel…'); await exportExcel(st.S, st.txs, st.purchases); b.disabled = false; return;
       case 'csv': return exportCSV(st.txs);
       case 'json': return exportJSON(st.S, st.txs, st.purchases, st.bons);
@@ -1637,6 +1670,8 @@ async function load() {
 
 (async () => {
   await load(); DB.persist(); restorePage(); refresh(); renderBg();
+  setTimeout(() => cekHarian(), 8000); // cek anomali harga AI 1× sehari, setelah app siap
+  setInterval(() => cekHarian(), 3600000); // app dibiarkan terbuka seharian → tetap jalan
   // ganti tanggal saat aplikasi tetap terbuka → render ulang
   let lastDay = todayKey();
   setInterval(() => { if (todayKey() !== lastDay) { lastDay = todayKey(); refresh(); } }, 60000);

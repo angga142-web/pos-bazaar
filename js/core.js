@@ -89,7 +89,9 @@ export function computeStock(settings, txs, purchases) {
   }
   for (const p of [...purchases].sort((a, b) => a.ts - b.ts)) {
     const s = st[p.bahanId]; if (!s) continue;
-    if (p.koreksi) { s.koreksi += +p.qty; s.nilai += +p.total; continue; } // koreksi stok fisik: bukan belanja
+    if (p.koreksi) { // koreksi stok fisik / harga: bukan belanja; harga koreksi jadi patokan kalau stok habis
+      s.koreksi += +p.qty; s.nilai += +p.total; if (p.hargaSesudah != null) s.lastPrice = +p.hargaSesudah; continue;
+    }
     s.masuk += +p.qty; s.nilai += +p.total; s.pembelian += +p.total;
     if (+p.qty > 0) s.lastPrice = +p.total / +p.qty;
   }
@@ -105,6 +107,46 @@ export function computeStock(settings, txs, purchases) {
     s.low = s.pct < 0.10;
   }
   return st;
+}
+
+// ---------- Cek anomali (aturan pasti; AI hanya menilai kewajaran harga) ----------
+const fmtH = (v) => Math.abs(v) < 1000 ? 'Rp' + fmtNum(v, 2) : fmtRp(v);
+const median = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor((s.length - 1) / 2)] : 0; }; // median bawah: 1 pembelian rusak tidak jadi patokan
+const fmtQ = (q) => Math.abs(q) > 0 && Math.abs(q) < 0.01 ? String(+q.toPrecision(2)).replace('.', ',') : fmtNum(q);
+/** hasil: [{ lvl: 'err'|'warn', bahanId?, menuId?, judul, detail }] */
+export function cekAnomali(S, stock, purchases) {
+  const out = [];
+  for (const b of S.bahan) {
+    const s = stock[b.id]; if (!s) continue;
+    const korTs = Math.max(0, ...purchases.filter(p => p.koreksi && p.bahanId === b.id).map(p => +p.ts || 0));
+    const sat = b.satuan, beli = purchases.filter(p => p.bahanId === b.id && !p.koreksi && +p.qty > 0 && +p.total > 0 && !(+p.ts < korTs)); // yang sudah dikoreksi tidak jadi patokan
+    const hs = beli.map(p => p.total / p.qty), m = median(hs) || +b.harga || 0;
+    const batas = ['g', 'ml'].includes(normUnit(sat)) ? 5000 : 5000000; // tidak ada bahan bazar > Rp5.000/g atau > Rp5 juta/pcs
+    const dasar = s.awal + s.masuk + s.koreksi;
+    const sebab = s.sisa <= 1e-9 ? `stok ${s.sisa < 0 ? 'minus' : 'habis'}, jadi harga pakai harga beli terakhir ${fmtH(s.lastPrice)}/${sat}`
+      : dasar > 0 && s.sisa < dasar * 0.01 ? `sisa stok tinggal ${fmtQ(s.sisa)} ${sat} tapi nilai persediaan masih ${fmtRp(s.nilai)} — dibagi angka kecil jadi membengkak`
+      : m > 0 && Math.abs(s.avg - m) <= m * 0.01 ? 'harga beli per satuannya sendiri sudah tidak wajar — cek qty stok masuk (konversi satuan)'
+      : `nilai persediaan ${fmtRp(s.nilai)} untuk sisa ${fmtQ(s.sisa)} ${sat}`;
+    if (!isFinite(s.avg) || s.avg < 0) out.push({ lvl: 'err', bahanId: b.id, judul: `${b.nama}: harga rata-rata tidak valid`, detail: sebab });
+    else if (s.avg > batas || (m > 0 && (s.avg > 10 * m || s.avg < m / 10)))
+      out.push({ lvl: 'err', bahanId: b.id, judul: `${b.nama}: harga rata² ${fmtH(s.avg)}/${sat}${m > 0 && Math.abs(s.avg - m) > m * 0.01 ? ` (harga beli biasanya ${fmtH(m)}/${sat})` : ''}`, detail: sebab });
+    for (const p of beli) {
+      const h = p.total / p.qty;
+      if (p.qty > 1e6 || h > batas || (hs.length >= 2 && (h > 10 * m || h < m / 10)))
+        out.push({ lvl: 'warn', bahanId: b.id, judul: `${b.nama}: stok masuk ${p.tanggal || ''} ${p.toko || ''} — ${fmtQ(p.qty)} ${sat} @ ${fmtH(h)}`,
+          detail: 'qty atau harga per satuan tidak wajar — kemungkinan konversi satuan salah' });
+    }
+    if (s.sisa < -1e-9) out.push({ lvl: 'warn', bahanId: b.id, judul: `${b.nama}: stok minus ${fmtNum(s.sisa)} ${sat}`, detail: 'terpakai melebihi stok tercatat' });
+  }
+  for (const mn of S.menu) {
+    const hpp = hppPorsi(mn, stock);
+    if (!(+mn.harga > 0) || hpp <= mn.harga) continue;
+    const top = mn.resep.filter(r => r.qty > 0).map(r => ({ r, b: S.bahan.find(x => x.id === r.bahanId), avg: stock[r.bahanId]?.avg || 0 }))
+      .map(x => ({ ...x, c: x.r.qty * x.avg })).sort((a, b) => b.c - a.c)[0];
+    out.push({ lvl: 'err', menuId: mn.id, bahanId: top?.b?.id, judul: `${mn.nama}: HPP ${fmtRp(hpp)} > harga jual ${fmtRp(mn.harga)}`,
+      detail: top ? `terbesar dari ${top.b?.nama || '?'}: ${fmtNum(top.r.qty)} ${top.b?.satuan || ''} × ${fmtH(top.avg)} = ${fmtRp(top.c)}` : '' });
+  }
+  return out;
 }
 
 /** HPP per porsi = Σ(qty resep × harga rata-rata) + bumbu flat */
