@@ -37,7 +37,20 @@ const bahanById = (id) => st.S.bahan.find(b => b.id === id);
 const saveS = () => DB.setKV('settings', st.S);
 const todayKey = () => C.dateKey();
 
+/** halaman yang sedang dibuka diingat per tab, supaya refresh tetap di halaman yang sama */
+const savePage = () => { try { sessionStorage.setItem('pos-page', JSON.stringify({ view: st.view, sub: st.aturSub })); } catch {} };
+function restorePage() {
+  try {
+    const p = JSON.parse(sessionStorage.getItem('pos-page') || 'null');
+    if (!p || !document.getElementById('v-' + p.view)) return;
+    st.view = p.view; st.aturSub = p.view === 'atur' ? p.sub || null : null;
+    const nav = p.view === 'belanja' ? 'atur' : p.view;
+    document.querySelectorAll('[data-nav]').forEach(x => x.classList.toggle('on', x.dataset.nav === nav));
+    document.querySelectorAll('.view').forEach(v => { v.hidden = v.id !== 'v-' + st.view; });
+  } catch {}
+}
 function refresh() {
+  savePage();
   stock = C.computeStock(st.S, st.txs, st.purchases);
   renderTop();
   ({ kasir: renderKasir, stok: renderStok, belanja: renderBelanja, target: renderTarget, laporan: renderLaporan, atur: renderAtur })[st.view]();
@@ -896,6 +909,7 @@ const chk = (path, val, label) => `<label class="chk"><input type="checkbox" dat
 const sel = (path, val, opts, label, t = 'text') => `<label class="f">${label}<select data-k="${path}" data-t="${t}">${
   Object.entries(opts).map(([k, v]) => `<option value="${k}" ${String(val) === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>`;
 function renderAtur() {
+  savePage();
   const S = st.S, B = S.booth, P = S.printer;
   const r = C.report(S, st.txs, 'all');
   const bahanOpts = (sel) => S.bahan.map(b => `<option value="${b.id}" ${b.id === sel ? 'selected' : ''}>${esc(b.nama)} (${esc(b.satuan)})</option>`).join('');
@@ -1255,7 +1269,7 @@ async function load() {
 }
 
 (async () => {
-  await load(); DB.persist(); refresh();
+  await load(); DB.persist(); restorePage(); refresh();
   // ganti tanggal saat aplikasi tetap terbuka → render ulang
   let lastDay = todayKey();
   setInterval(() => { if (todayKey() !== lastDay) { lastDay = todayKey(); refresh(); } }, 60000);
