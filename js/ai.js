@@ -53,7 +53,7 @@ async function ollamaChat(cfg, job, content, image, signal) {
   const r = await fetch(`${trimUrl(cfg.ollamaUrl)}/api/chat`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     signal: signalWith(signal, (+cfg.timeout || 180) * 1000),
-    body: JSON.stringify({ model: cfg.ollamaModel || 'qwen3-vl:8b-instruct-q4_K_M', stream: false, options: { temperature: 0, num_ctx: 8192 }, // konteks kecil: hemat VRAM/RAM, cukup untuk 1 foto format: job.schema, messages: [msg] }),
+    body: JSON.stringify({ model: cfg.ollamaModel || 'qwen3-vl:8b-instruct-q4_K_M', stream: false, options: { temperature: 0, num_ctx: 8192 }, format: job.schema, messages: [msg] }), // num_ctx kecil: hemat VRAM/RAM, cukup untuk 1 foto
   });
   if (!r.ok) throw new Error(`Ollama HTTP ${r.status}: ${(await r.text()).slice(0, 120)}`);
   const j = await r.json();

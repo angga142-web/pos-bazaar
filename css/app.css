@@ -138,3 +138,10 @@ pre.receipt { background: #fffef8; border: 1px dashed #ccc; padding: 10px; font:
 .rv-foot { position: sticky; bottom: 0; background: #fff; padding-top: 8px; border-top: 1px solid var(--line); }
 #modal.full .sheet { overflow: auto; }
 textarea { min-height: 120px; }
+
+/* Pengaturan: grid ikon + sub-halaman */
+.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.tile { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 4px; min-height: 112px; padding: 12px 6px;
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--r); text-align: center; line-height: 1.2; }
+.tile .ic { font-size: 2rem; } .tile b { font-size: .88rem; } .tile small { font-size: .72rem; color: var(--mute); word-break: break-word; }
+.subhead { display: flex; align-items: center; gap: 10px; margin: 6px 0 10px; } .subhead h2 { margin: 0; } .subhead .btn-sm { flex: none; }

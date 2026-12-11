@@ -9,7 +9,7 @@ const fmtPrice = (v) => Math.abs(v) < 1000 && Math.round(v) !== v ? 'Rp' + fmtNu
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-const st = { S: null, txs: [], purchases: [], bons: [], cart: {}, view: 'kasir', filter: '1' };
+const st = { S: null, txs: [], purchases: [], bons: [], cart: {}, view: 'kasir', filter: '1', aturSub: null };
 let stock = {};
 
 // ---------- util UI ----------
@@ -620,13 +620,14 @@ function renderAtur() {
           <option value="bahan" ${b.kategori !== 'kemasan' ? 'selected' : ''}>bahan</option><option value="kemasan" ${b.kategori === 'kemasan' ? 'selected' : ''}>kemasan</option></select></label>
         ${inp(`bahan.${i}.stokAwal`, b.stokAwal, 'number', 'Stok awal')}${inp(`bahan.${i}.harga`, b.harga, 'number', 'Harga per satuan')}</div>
       <button class="btn-sm" data-act="delbahan" data-i="${i}">Hapus bahan</button></details>`).join('');
-  $('#v-atur').innerHTML = `<h2>Profil usaha</h2><div class="card">
+  const sec = {
+    profil: { ic: '🏪', t: 'Profil & Acara', d: S.profil.nama || '-', h: `<div class="card">
       ${inp('profil.nama', S.profil.nama, 'text', 'Nama usaha')}${inp('profil.info', S.profil.info, 'text', 'Info stand / IG')}${inp('profil.footer', S.profil.footer, 'text', 'Footer struk')}</div>
-    <h2>Acara</h2><div class="card"><div class="grid2">${inp('tanggalMulai', S.tanggalMulai, 'date', 'Tanggal hari 1')}${inp('jumlahHari', S.jumlahHari, 'number', 'Jumlah hari')}</div>
-      ${inp('kasOperasional', S.kasOperasional, 'number', 'Kas operasional awal (Rp)')}</div>
-    <h2>Menu & resep</h2>${menus}
-    <h2>Bahan</h2>${bahan}<button data-act="addbahan" style="width:100%">+ Bahan baru</button>
-    <h2>Biaya operasional</h2><div class="card"><div class="grid2">${inp('ops.gas', S.ops.gas, 'number', 'Gas & listrik (Rp)')}${inp('ops.tenaga', S.ops.tenaga, 'number', 'Tenaga (Rp)')}</div>
+      <h2>Acara</h2><div class="card"><div class="grid2">${inp('tanggalMulai', S.tanggalMulai, 'date', 'Tanggal hari 1')}${inp('jumlahHari', S.jumlahHari, 'number', 'Jumlah hari')}</div>
+      ${inp('kasOperasional', S.kasOperasional, 'number', 'Kas operasional awal (Rp)')}</div>` },
+    menu: { ic: '🍝', t: 'Menu & Resep', d: `${S.menu.length} menu`, h: menus },
+    bahan: { ic: '🥫', t: 'Bahan', d: `${S.bahan.length} bahan`, h: `${bahan}<button data-act="addbahan" style="width:100%">+ Bahan baru</button>` },
+    biaya: { ic: '💸', t: 'Biaya & Booth', d: `booth ${fmtShort(r.booth)}`, h: `<div class="card"><div class="grid2">${inp('ops.gas', S.ops.gas, 'number', 'Gas & listrik (Rp)')}${inp('ops.tenaga', S.ops.tenaga, 'number', 'Tenaga (Rp)')}</div>
       <h3>Sewa booth</h3>
       ${sel('booth.model', B.model, { flat: 'Flat total', perHari: 'Flat per hari × jumlah hari', persen: 'Bagi hasil % omzet', flatPersen: 'Flat + % omzet' }, 'Model')}
       <div class="grid2">${B.model !== 'persen' ? inp('booth.flat', B.flat, 'number', B.model === 'perHari' ? 'Sewa per hari (Rp)' : 'Sewa flat (Rp)') : ''}
@@ -639,14 +640,14 @@ function renderAtur() {
       ${(B.lain || []).map((x, j) => `<div class="resep-row"><input data-k="booth.lain.${j}.nama" data-t="text" value="${esc(x.nama)}" placeholder="Nama">
         <input data-k="booth.lain.${j}.rp" data-t="num" inputmode="numeric" value="${x.rp}" placeholder="Rp"><button class="btn-sm" data-act="dellain" data-j="${j}">✕</button></div>`).join('')}
       <button class="btn-sm" data-act="addlain">+ Biaya lain</button>
-      <p class="muted">Biaya booth saat ini: <b>${fmtRp(r.booth)}</b> (flat ${fmtRp(r.boothDetail.flat)} + bagi hasil ${fmtRp(r.boothDetail.bagiHasil)} + lain ${fmtRp(r.boothDetail.lain)})</p></div>
-    <h2>Target sales</h2><div class="card">
+      <p class="muted">Biaya booth saat ini: <b>${fmtRp(r.booth)}</b> (flat ${fmtRp(r.boothDetail.flat)} + bagi hasil ${fmtRp(r.boothDetail.bagiHasil)} + lain ${fmtRp(r.boothDetail.lain)})</p></div>` },
+    target: { ic: '🎯', t: 'Target Sales', d: `${fmtShort(S.targetHarian)}/hari`, h: `<div class="card">
       <div class="grid2">${inp('jamBuka', S.jamBuka, 'time', 'Jam buka')}${inp('jamTutup', S.jamTutup, 'time', 'Jam tutup')}</div>
       ${inp('targetHarian', S.targetHarian, 'number', 'Target utama per hari (Rp)')}
       ${inp('impasOverride', S.impasOverride || '', 'number', `Target impas per hari (kosong = otomatis ${fmtRp(C.impasAuto(S, st.purchases))})`)}
       ${chk('tampilTarget', S.tampilTarget, 'Tampilkan banner target di Kasir')}
-      <p class="muted">Target porsi per hari diatur di tiap menu. Impas = (modal belanja + gas + tenaga + sewa flat + biaya lain) ÷ jumlah hari ÷ (1 − % bagi hasil).</p></div>
-    <h2>Printer struk</h2><div class="card">
+      <p class="muted">Target porsi per hari diatur di tiap menu. Impas = (modal belanja + gas + tenaga + sewa flat + biaya lain) ÷ jumlah hari ÷ (1 − % bagi hasil).</p></div>` },
+    printer: { ic: '🖨️', t: 'Printer Struk', d: PR.bleName() || (P.jalur === 'rawbt' ? 'RawBT' : 'belum dipilih'), h: `<div class="card">
       ${sel('printer.jalur', P.jalur, { ble: 'Bluetooth BLE (Web Bluetooth)', rawbt: 'RawBT (Bluetooth Classic)' }, 'Jalur')}
       ${chk('printer.autoFallback', P.autoFallback, 'Auto-fallback ke RawBT kalau BLE gagal')}
       ${sel('printer.lebar', P.lebar, { 32: '58 mm (32 karakter)', 48: '80 mm (48 karakter)' }, 'Lebar kertas', 'num')}
@@ -660,8 +661,8 @@ function renderAtur() {
       <div class="grid2"><label class="btn" style="display:flex;align-items:center;justify-content:center">Upload logo<input type="file" accept="image/*" id="logoFile" hidden></label>
         ${P.logo ? '<button data-act="dellogo">Hapus logo</button>' : ''}</div>
       <p class="muted">RawBT: untuk printer Bluetooth Classic (non-BLE). Install <a href="${PR.RAWBT_PLAY}" target="_blank" rel="noopener">RawBT di Play Store</a>,
-        pair printer di Bluetooth Android, pilih printer di RawBT, lalu pilih jalur RawBT di sini.</p></div>
-    <h2>Baca foto (AI)</h2><div class="card">
+        pair printer di Bluetooth Android, pilih printer di RawBT, lalu pilih jalur RawBT di sini.</p></div>` },
+    ai: { ic: '🤖', t: 'Baca Foto AI', d: S.ai.ollamaUrl || S.ai.workerUrl ? (S.ai.provider === 'worker' ? 'Claude' : 'Ollama') : 'belum diisi', h: `<div class="card">
       ${sel('ai.provider', S.ai.provider, { ollama: 'Ollama di PC (utama)', worker: 'Claude via Worker (utama)' }, 'Provider utama')}
       ${chk('ai.autoFallback', S.ai.autoFallback, 'Fallback otomatis ke provider lain kalau gagal')}
       <h3>Ollama di PC (lewat Tailscale)</h3>
@@ -672,14 +673,20 @@ function renderAtur() {
       ${inp('ai.workerUrl', S.ai.workerUrl, 'url', 'URL Worker', 'placeholder="https://….workers.dev" autocomplete="off"')}
       ${inp('ai.pin', S.ai.pin, 'password', 'PIN Worker', 'autocomplete="off"')}
       <button data-act="tesworker" style="width:100%">Tes Worker</button><p class="muted" id="workerRes"></p>
-      <p class="muted">URL & PIN hanya tersimpan di HP ini; PIN tidak ikut file Export JSON.</p></div>
-    <h2>QRIS statis</h2><div class="card">${S.qris ? `<img src="${S.qris}" style="max-width:220px;display:block;margin:0 auto 8px">` : '<p class="muted">Belum ada gambar.</p>'}
+      <p class="muted">URL & PIN hanya tersimpan di HP ini; PIN tidak ikut file Export JSON.</p></div>` },
+    qris: { ic: '📱', t: 'QRIS Statis', d: S.qris ? 'terpasang' : 'belum ada', h: `<div class="card">${S.qris ? `<img src="${S.qris}" style="max-width:220px;display:block;margin:0 auto 8px">` : '<p class="muted">Belum ada gambar.</p>'}
       <label class="btn" style="display:flex;align-items:center;justify-content:center">Upload gambar QRIS<input type="file" accept="image/*" id="qrisFile" hidden></label>
-      ${S.qris ? '<button class="btn-sm" data-act="delqris" style="margin-top:8px">Hapus gambar</button>' : ''}</div>
-    <h2>Backup</h2><div class="card"><button data-act="json" style="width:100%">Export JSON</button>
+      ${S.qris ? '<button class="btn-sm" data-act="delqris" style="margin-top:8px">Hapus gambar</button>' : ''}</div>` },
+    backup: { ic: '💾', t: 'Backup & Reset', d: 'export / import', h: `<div class="card"><button data-act="json" style="width:100%">Export JSON</button>
       <label class="btn" style="display:flex;align-items:center;justify-content:center;margin-top:8px">Import JSON<input type="file" accept="application/json,.json" id="importFile" hidden></label>
       <button data-act="reset" style="width:100%;margin-top:8px;color:var(--red)">Reset semua data</button>
-      <p class="muted">Data hanya tersimpan di HP ini. Export JSON + Excel tiap malam.</p></div>`;
+      <p class="muted">Data hanya tersimpan di HP ini. Export JSON + Excel tiap malam.</p></div>` },
+  };
+  const cur = sec[st.aturSub];
+  $('#v-atur').innerHTML = cur
+    ? `<div class="subhead"><button class="btn-sm" data-act="aturback">← Kembali</button><h2>${cur.ic} ${cur.t}</h2></div>${cur.h}`
+    : `<h2>Pengaturan</h2><div class="tiles">${Object.entries(sec).map(([k, x]) => `<button class="tile" data-act="aturopen" data-id="${k}">
+        <span class="ic">${x.ic}</span><b>${x.t}</b><small>${esc(x.d)}</small></button>`).join('')}</div>`;
 }
 
 /** "45.000" / "45000" / "18,6" / "18.6" / "2.5" → angka */
@@ -771,6 +778,7 @@ async function resetAll() {
 document.addEventListener('click', async (e) => {
   const nav = e.target.closest('[data-nav]');
   if (nav) {
+    if (nav.dataset.nav === 'atur' && st.aturSub) { st.aturSub = null; if (history.state?.atur) history.back(); }
     st.view = nav.dataset.nav;
     document.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('on', b === nav));
     document.querySelectorAll('.view').forEach(v => { v.hidden = v.id !== 'v-' + st.view; });
@@ -792,6 +800,8 @@ document.addEventListener('click', async (e) => {
       case 'bonproc': return processBon();
       case 'bonmanual': bon.photos = []; return openReview({ tanggal: '', toko: '', total_bon: 0, items: [] }, 'manual');
       case 'resepai': return recipeInput(i);
+      case 'aturopen': st.aturSub = id; history.pushState({ atur: id }, ''); renderAtur(); return window.scrollTo(0, 0);
+      case 'aturback': return history.state?.atur ? history.back() : (st.aturSub = null, renderAtur());
       case 'tesollama': return testOllama();
       case 'tesworker': return testWorker();
       case 'blepick': { const n = await PR.bleChoose(); toast('Terhubung: ' + n); return renderAtur(); }
@@ -853,6 +863,8 @@ document.addEventListener('change', async (e) => {
   if (el.id === 'importFile' && el.files[0]) { await importJSON(el.files[0]); el.value = ''; }
 });
 
+// tombol Back Android: dari sub-menu Pengaturan kembali ke grid ikon
+window.addEventListener('popstate', () => { if (st.aturSub) { st.aturSub = null; if (st.view === 'atur') { renderAtur(); window.scrollTo(0, 0); } } });
 window.addEventListener('online', renderTop);
 window.addEventListener('offline', renderTop);
 
