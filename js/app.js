@@ -90,7 +90,8 @@ function renderKasir() {
       <button class="btn-p" data-act="pay" data-m="qris" ${total ? '' : 'disabled'}>QRIS</button>
       <button class="btn-g" data-act="pay" data-m="tunai" ${total ? '' : 'disabled'}>Tunai</button>
     </div>
-    <button class="btn-sm histbtn" data-act="history">📜 Riwayat hari ini · ${okToday.length} trx · ${fmtRp(okToday.reduce((a, t) => a + t.total, 0))}</button>`;
+    <div class="simrow"><button class="simbtn ${simRows().length ? 'on' : ''}" data-act="simopen">${simRows().length ? '⚠ MODE SIMULASI AKTIF' : '🛠️ Mode simulasi'}</button>
+      <button class="btn-sm" data-act="history" aria-label="Riwayat hari ini">📜 ${okToday.length} trx</button></div>`;
   fitKasir();
 }
 /** tinggi Kasir = layar − header − nav, supaya tanpa scroll */
@@ -896,6 +897,12 @@ document.addEventListener('click', async (e) => {
       case 'resepai': return recipeInput(i);
       case 'aturopen': st.aturSub = id; history.pushState({ atur: id }, ''); renderAtur(); return window.scrollTo(0, 0);
       case 'aturback': return history.state?.atur ? history.back() : (st.aturSub = null, renderAtur());
+      case 'simopen': { // Kasir → Pengaturan › Admin
+        st.view = 'atur'; st.aturSub = 'admin'; history.pushState({ atur: 'admin' }, '');
+        document.querySelectorAll('[data-nav]').forEach(x => x.classList.toggle('on', x.dataset.nav === 'atur'));
+        document.querySelectorAll('.view').forEach(v => { v.hidden = v.id !== 'v-atur'; });
+        refresh(); return window.scrollTo(0, 0);
+      }
       case 'simisi': return simIsi();
       case 'simhapus': return simHapus();
       case 'tesollama': return testOllama();
