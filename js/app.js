@@ -248,9 +248,11 @@ function renderStok() {
     return `<div class="kv porsi"><div><b>${esc(m.nama)}</b><small>pembatas: ${esc(bahanById(p.limiter)?.nama || '-')}</small></div>
       <div class="n"><b>${p.n}</b> <small>porsi lagi</small></div></div>`;
   }).join('');
+  const cek = Object.fromEntries(S.bahan.map(b => [b.id, bahanCek(b)]));
+  const nCek = S.bahan.filter(b => cek[b.id]).length;
   const rows = S.bahan.map(b => {
     const s = stock[b.id];
-    return `<tr class="${s.low ? 'low' : ''}"><td>${esc(b.nama)}${s.low ? ' ⚠' : ''}</td><td class="n"><b>${fmtNum(s.sisa)}</b></td><td>${esc(b.satuan)}</td>
+    return `<tr class="${s.low ? 'low' : ''} ${cek[b.id] ? 'cek' : ''}"><td><button class="lnk" data-act="fixbahan" data-id="${b.id}">${esc(b.nama)}${s.low ? ' ⚠' : ''}${cek[b.id] ? ' 🔧' : ''}</button>${cek[b.id] ? `<small class="cekm">${esc(cek[b.id])}</small>` : ''}</td><td class="n"><b>${fmtNum(s.sisa)}</b></td><td>${esc(b.satuan)}</td>
       <td class="n">${fmtNum(s.awal)}</td><td class="n">${fmtNum(s.masuk)}</td><td class="n">${fmtNum(s.terpakai)}</td><td class="n">${fmtPrice(s.avg)}</td><td class="n">${fmtRp(s.nilai)}</td>
       <td><button class="btn-sm" data-act="addstock" data-id="${b.id}">+ Stok</button></td></tr>`;
   }).join('');
@@ -261,10 +263,106 @@ function renderStok() {
   $('#v-stok').innerHTML = `${simWarn()}<h2>Porsi yang masih bisa dibuat</h2><div class="card">${porsi}</div>
     ${lows.length ? `<div class="warn err">⚠ Sisa &lt; 10%: ${lows.map(b => esc(b.nama)).join(', ')}</div>` : ''}
     <h2>Bahan <span class="muted">· nilai sisa ${fmtRp(nilai)}</span></h2>
+    ${nCek ? `<div class="warn">🔧 ${nCek} bahan perlu dicek (satuan aneh / nama dari bon). Ketuk nama bahan untuk perbaiki.</div>` : '<p class="muted">Ketuk nama bahan untuk ganti nama, satuan, gabung, atau hapus.</p>'}
     <div class="tbl-wrap"><table><thead><tr><th>Bahan</th><th class="n">Sisa</th><th>Sat.</th><th class="n">Awal</th><th class="n">Masuk</th><th class="n">Terpakai</th><th class="n">Harga rata²</th><th class="n">Nilai sisa</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
     <h2>Stok masuk terakhir</h2><div class="card">${masuk || '<p class="muted">Belum ada.</p>'}</div>`;
 }
 
+/** alasan bahan perlu dicek, '' kalau wajar */
+function bahanCek(b) {
+  const u = C.normUnit(b.satuan);
+  if (!C.KNOWN_UNITS.has(u)) return `satuan "${b.satuan}" tidak dikenal`;
+  if ((b.kategori || 'bahan') === 'bahan' && ['pcs', 'pack', 'btl'].includes(u) && C.packGrams(b.nama)) // kemasan (thin wall 650ml) memang per pcs return `nama berisi ukuran (${fmtNum(C.packGrams(b.nama))} g) tapi dihitung per ${b.satuan}`;
+  return '';
+}
+const SATUAN = ['g', 'ml', 'pcs', 'lembar', 'pack', 'btl'];
+/** faktor otomatis: 1 satuan lama = ? satuan baru */
+function tebakFaktor(b, ke) {
+  const dari = C.normUnit(b.satuan);
+  if (dari === ke) return 1;
+  if (dari === 'kg' && ke === 'g') return 1000; if (dari === 'l' && ke === 'ml') return 1000;
+  if (['g', 'ml'].includes(ke) && C.packGrams(b.nama)) return C.packGrams(b.nama);
+  if (!C.KNOWN_UNITS.has(dari)) return 1; // satuan salah ketik (mis. grx → g)
+  return '';
+}
+/** perbaiki bahan: nama, satuan (+konversi semua data), gabung ke bahan lain, hapus */
+function fixBahanModal(id) {
+  const b = bahanById(id), s = stock[id], lain = st.S.bahan.filter(x => x.id !== id);
+  const dipakai = st.S.menu.some(m => m.resep.some(r => r.bahanId === id)) || st.txs.some(t => t.usage.some(u => u.bahanId === id)) || st.purchases.some(p => p.bahanId === id);
+  const ke0 = SATUAN.includes(C.normUnit(b.satuan)) ? C.normUnit(b.satuan) : 'g';
+  const m = modal(`<h3>🔧 Perbaiki bahan</h3>${bahanCek(b) ? `<p class="warn">${esc(bahanCek(b))}</p>` : ''}
+    <p class="muted">Sisa ${fmtNum(s.sisa)} ${esc(b.satuan)} · masuk ${fmtNum(s.masuk)} · terpakai ${fmtNum(s.terpakai)}</p>
+    <label class="f">Nama bahan<input id="fbNama" value="${esc(b.nama)}"></label>
+    <div class="grid2"><label class="f">Satuan<select id="fbSat">${SATUAN.map(u => `<option ${u === ke0 ? 'selected' : ''}>${u}</option>`).join('')}</select></label>
+      <label class="f" id="fbFw">1 ${esc(b.satuan)} = ? <span id="fbSl"></span><input id="fbF" inputmode="decimal"></label></div>
+    <p class="muted" id="fbHasil"></p>
+    <div class="row"><button data-x="batal">Batal</button><button class="btn-p" data-x="simpan" style="flex:2">Simpan</button></div>
+    <h3 style="margin-top:14px">Gabung ke bahan lain</h3><p class="muted">Untuk bahan dobel (mis. dari bon dengan nama lain). Semua stok masuk, pemakaian & resep dipindah, lalu bahan ini dihapus.</p>
+    <label class="f">Gabung ke<select id="fbTo"><option value="">— pilih —</option>${lain.map(x => `<option value="${x.id}">${esc(x.nama)} (${esc(x.satuan)})</option>`).join('')}</select></label>
+    <label class="f" id="fbGw" hidden>1 ${esc(b.satuan)} = ? <span id="fbGl"></span><input id="fbG" inputmode="decimal"></label>
+    <button data-x="gabung" style="width:100%">Gabungkan</button>
+    <button data-x="hapus" style="width:100%;margin-top:8px;color:var(--red)">${dipakai ? 'Hapus (tidak bisa — sudah dipakai, gabungkan saja)' : 'Hapus bahan'}</button>`);
+  const sat = $('#fbSat', m), f = $('#fbF', m);
+  const upd = () => {
+    const ke = sat.value, same = ke === C.normUnit(b.satuan) && C.KNOWN_UNITS.has(ke);
+    $('#fbFw', m).hidden = same; $('#fbSl', m).textContent = ke;
+    const n = same ? 1 : parseNum(f.value);
+    $('#fbHasil', m).textContent = n > 0 ? `Sisa jadi ${fmtNum(s.sisa * n)} ${ke}${same ? '' : ` (semua stok masuk, resep & pemakaian ikut dikali ${fmtNum(n)})`}` : 'Isi konversi satuan';
+  };
+  sat.onchange = () => { f.value = tebakFaktor(b, sat.value); upd(); }; f.oninput = upd;
+  f.value = tebakFaktor(b, sat.value); upd();
+  const to = $('#fbTo', m), g = $('#fbG', m);
+  to.onchange = () => { const t = bahanById(to.value); $('#fbGw', m).hidden = !t; if (t) { $('#fbGl', m).textContent = t.satuan; g.value = tebakFaktor(b, C.normUnit(t.satuan)); } };
+  m.querySelector('.sheet').onclick = async (e) => {
+    const x = e.target.closest('[data-x]')?.dataset.x; if (!x) return;
+    if (x === 'batal') return closeModal();
+    if (x === 'simpan') {
+      const ke = sat.value, same = ke === C.normUnit(b.satuan) && C.KNOWN_UNITS.has(ke), n = same ? 1 : parseNum(f.value);
+      if (!(n > 0)) return toast('Isi konversi satuan');
+      b.nama = $('#fbNama', m).value.trim() || b.nama;
+      if (!same) await konversiBahan(b, b, n, ke);
+      await saveS(); closeModal(); refresh(); return toast('Bahan diperbaiki');
+    }
+    if (x === 'gabung') {
+      const t = bahanById(to.value); if (!t) return toast('Pilih bahan tujuan');
+      const n = parseNum(g.value); if (!(n > 0)) return toast(`Isi konversi: 1 ${b.satuan} = ? ${t.satuan}`);
+      if (!await confirmBox(`Gabungkan <b>${esc(b.nama)}</b> ke <b>${esc(t.nama)}</b>? Sisa ${fmtNum(s.sisa)} ${esc(b.satuan)} → +${fmtNum(s.sisa * n)} ${esc(t.satuan)}.`, 'Gabungkan')) return fixBahanModal(id);
+      await konversiBahan(b, t, n, t.satuan);
+      st.S.bahan = st.S.bahan.filter(x => x.id !== b.id);
+      await saveS(); closeModal(); refresh(); return toast('Bahan digabung');
+    }
+    if (x === 'hapus') {
+      if (dipakai) return toast('Sudah dipakai di resep/riwayat — gunakan Gabung', 3500);
+      if (!await confirmBox(`Hapus bahan ${esc(b.nama)}?`, 'Hapus')) return fixBahanModal(id);
+      st.S.bahan = st.S.bahan.filter(x => x.id !== b.id); await saveS(); closeModal(); refresh(); return toast('Bahan dihapus');
+    }
+  };
+}
+/** pindahkan / konversi semua data bahan `dari` ke bahan `ke` (boleh sama) dengan 1 satuan lama = n satuan baru */
+async function konversiBahan(dari, ke, n, satuanBaru) {
+  const S = st.S, beda = dari.id !== ke.id;
+  for (const p of st.purchases.filter(p => p.bahanId === dari.id)) {
+    p.qty = +p.qty * n; p.hargaSatuan = p.qty ? +p.total / p.qty : 0; p.satuan = satuanBaru; p.bahanId = ke.id; await DB.put('purchases', p);
+  }
+  for (const t of st.txs.filter(t => t.usage.some(u => u.bahanId === dari.id))) {
+    for (const u of t.usage) if (u.bahanId === dari.id) { u.qty *= n; u.bahanId = ke.id; }
+    await DB.put('tx', t);
+  }
+  for (const mn of S.menu) {
+    for (const r of mn.resep) if (r.bahanId === dari.id) { r.qty = Math.round(r.qty * n * 1000) / 1000; r.bahanId = ke.id; }
+    if (beda) { // resep yang punya kedua bahan → jumlahkan
+      const seen = {}; mn.resep = mn.resep.filter(r => { if (seen[r.bahanId]) { seen[r.bahanId].qty += r.qty; return false; } seen[r.bahanId] = r; return true; });
+    }
+  }
+  for (const k of Object.keys(S.konversi || {})) if (k.endsWith('>' + dari.id)) { const v = S.konversi[k] * n; delete S.konversi[k]; S.konversi[k.replace(/>.*$/, '>' + ke.id)] = v; }
+  for (const k of Object.keys(S.bonMap || {})) if (S.bonMap[k] === dari.id) S.bonMap[k] = ke.id;
+  for (const bn of st.bons.filter(bn => (bn.items || []).some(it => it.bahanId === dari.id || it.map === dari.id))) {
+    for (const it of bn.items) { if (it.bahanId === dari.id) it.bahanId = ke.id; if (it.map === dari.id) it.map = ke.id; }
+    await DB.put('bons', bn);
+  }
+  if (beda) ke.stokAwal = (+ke.stokAwal || 0) + (+dari.stokAwal || 0) * n;
+  else { dari.stokAwal = (+dari.stokAwal || 0) * n; dari.harga = (+dari.harga || 0) / n; dari.satuan = satuanBaru; }
+}
 function addStockModal(id) {
   const b = bahanById(id), s = stock[id];
   const m = modal(`<h3>Tambah stok: ${esc(b.nama)}</h3>
@@ -1218,6 +1316,7 @@ document.addEventListener('click', async (e) => {
       case 'boncam': return bonCamera();
       case 'boncsv': return exportBonCSV(st.S, st.bons);
       case 'bonsd': return bonSumberModal(id);
+      case 'fixbahan': return fixBahanModal(id);
       case 'bonfoto': return bonFotoViewer(id);
       case 'bgreview': if (rv) return toast('Selesaikan review bon yang sedang dibuka dulu'); return nextQueued();
       case 'bgstop': if (await confirmBox('Batalkan baca bon yang sedang berjalan? (bon yang sudah selesai tetap bisa direview)', 'Batalkan')) bg.ctrl?.abort(); return;

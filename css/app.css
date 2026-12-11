@@ -223,3 +223,6 @@ details.tday > summary { cursor: pointer; padding: 4px 0; }
 /* foto bon fullscreen */
 .bon .thumbs[data-act] { cursor: zoom-in; }
 .fviewer { display: flex; flex-direction: column; gap: 8px; } .fviewer img { width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line); background: #fafafa; }
+/* Stok: perbaiki bahan */
+button.lnk { all: unset; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+tr.cek td:first-child { background: #fff8e1; } .cekm { display: block; font-size: .72rem; color: #8a6d00; }

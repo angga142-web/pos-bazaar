@@ -330,6 +330,7 @@ export function bestMatch(S, nama, memory = S.bonMap || {}) {
 const UNIT = { kg: 'kg', kilo: 'kg', kilogram: 'kg', g: 'g', gr: 'g', grm: 'g', gram: 'g', l: 'l', lt: 'l', ltr: 'l', liter: 'l',
   ml: 'ml', mili: 'ml', pcs: 'pcs', pc: 'pcs', bh: 'pcs', buah: 'pcs', biji: 'pcs', bj: 'pcs', butir: 'pcs', unit: 'pcs',
   lbr: 'lembar', lembar: 'lembar', sheet: 'lembar', btl: 'btl', botol: 'btl', pak: 'pack', pack: 'pack', pck: 'pack', pk: 'pack' };
+export const KNOWN_UNITS = new Set(Object.values(UNIT));
 export const normUnit = (u) => { const k = String(u || '').toLowerCase().replace(/[^a-z]/g, ''); return UNIT[k] || k; };
 const BASE = { kg: ['g', 1000], g: ['g', 1], l: ['ml', 1000], ml: ['ml', 1] };
 /** faktor konversi satuan bon → satuan bahan; null kalau harus ditanya */
