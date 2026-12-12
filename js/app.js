@@ -285,11 +285,11 @@ function anomaliCard() {
     && (!(h.hi > 0) || stock[h.bahan_id].avg > h.hi * 3 || stock[h.bahan_id].avg < h.lo / 3)); // sudah diperbaiki → hilang
   const kapan = S.anomaliAI?.ts ? `${new Date(S.anomaliAI.ts).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })} ${C.timeStr(S.anomaliAI.ts)}` : 'belum pernah';
   const fix = (id) => id && bahanById(id) ? `<button class="btn-sm" data-act="koreksi" data-id="${id}" style="flex:none">✎ Perbaiki</button>` : '';
-  const row = (lvl, judul, detail, id, ab = '') => `<div class="kv"><span>${lvl === 'err' ? '🔴' : '🟡'} <b>${esc(judul)}</b>${detail ? `<br><span class="muted" style="font-size:.8rem">${esc(detail)}</span>` : ''}</span>
-    <span style="flex:none">${fix(id)}${ab ? ` <button class="btn-sm" data-act="aiabaikan" data-id="${ab}">Abaikan</button>` : ''}</span></div>`;
+  const row = (lvl, judul, detail, id, ab = '', menuId = '') => `<div class="kv"><span>${lvl === 'err' ? '🔴' : '🟡'} <b>${esc(judul)}</b>${detail ? `<br><span class="muted" style="font-size:.8rem">${esc(detail)}</span>` : ''}</span>
+    <span style="flex:none">${menuId ? `<button class="btn-sm" data-act="editresep" data-id="${menuId}">✎ Edit resep</button> ` : ''}${fix(id)}${ab ? ` <button class="btn-sm" data-act="aiabaikan" data-id="${ab}">Abaikan</button>` : ''}</span></div>`;
   const n = an.length + ai.length;
   return `<div class="card ${n ? 'anom' : ''}"><h3 style="margin-top:0">🔎 Cek anomali ${n ? `· ${n} temuan` : '· ✓ aman'}</h3>
-    ${an.map(a => row(a.lvl, a.judul, a.detail, a.bahanId)).join('')}
+    ${an.map(a => row(a.lvl, a.judul, a.detail, a.bahanId, '', a.menuId)).join('')}
     ${ai.map(h => row('warn', `${bahanById(h.bahan_id).nama} (AI)`, h.masalah, h.bahan_id, h.bahan_id)).join('')}
     <div class="row" style="align-items:center"><span class="muted" style="flex:1;font-size:.8rem">Cek harga AI (Ollama) otomatis 1× sehari · terakhir ${kapan}</span>
       ${S.ai.ollamaUrl ? `<button class="btn-sm" data-act="cekai" style="flex:none">Cek sekarang</button>` : ''}</div></div>`;
@@ -1615,6 +1615,10 @@ document.addEventListener('click', async (e) => {
       case 'addstock': return addStockModal(id);
       case 'koreksi': return koreksiModal(id);
       case 'cekai': return cekHarian(true);
+      case 'editresep': { // dari Cek anomali → Pengaturan › Menu & Resep, menu itu terbuka
+        st.aturSub = 'menu'; history.pushState({ atur: 'menu' }, ''); showView('atur');
+        const k = st.S.menu.findIndex(m => m.id === id), d = document.querySelectorAll('#v-atur details.card')[k];
+        if (d) { d.open = true; d.scrollIntoView({ block: 'start' }); } return; }
       case 'aiabaikan': st.S.anomaliAI.hasil = st.S.anomaliAI.hasil.filter(h => h.bahan_id !== id); await saveS(); return renderStok();
       case 'xlsx': b.disabled = true; toast('Membuat Excel…'); await exportExcel(st.S, st.txs, st.purchases); b.disabled = false; return;
       case 'csv': return exportCSV(st.txs);

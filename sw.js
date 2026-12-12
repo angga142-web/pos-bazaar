@@ -1,5 +1,5 @@
 // Service worker: precache semua file → jalan offline. Naikkan VERSION tiap deploy.
-const VERSION = 'pos-bazaar-v41';
+const VERSION = 'pos-bazaar-v42';
 const FILES = ['./', './index.html', './css/app.css', './js/app.js', './js/core.js', './js/db.js', './js/export.js', './js/printer.js', './js/ai.js', './js/ai-schema.js',
   './vendor/exceljs-4.4.0.min.js', './manifest.webmanifest', './icons/icon-192.png', './img/lasagna.svg', './img/pasta.svg', './img/mac.svg', './img/menu.svg', './icons/icon-512.png'];
 

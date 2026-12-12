@@ -120,7 +120,7 @@ export function cekAnomali(S, stock, purchases) {
     const s = stock[b.id]; if (!s) continue;
     const korTs = Math.max(0, ...purchases.filter(p => p.koreksi && p.bahanId === b.id).map(p => +p.ts || 0));
     const sat = b.satuan, beli = purchases.filter(p => p.bahanId === b.id && !p.koreksi && +p.qty > 0 && +p.total > 0 && !(+p.ts < korTs)); // yang sudah dikoreksi tidak jadi patokan
-    const hs = beli.map(p => p.total / p.qty), m = median(hs) || +b.harga || 0;
+    const hs = beli.map(p => p.total / p.qty), m = median(hs); // patokan hanya dari pembelian nyata (harga master bisa sisa salah lama)
     const batas = ['g', 'ml'].includes(normUnit(sat)) ? 5000 : 5000000; // tidak ada bahan bazar > Rp5.000/g atau > Rp5 juta/pcs
     const dasar = s.awal + s.masuk + s.koreksi;
     const sebab = s.sisa <= 1e-9 ? `stok ${s.sisa < 0 ? 'minus' : 'habis'}, jadi harga pakai harga beli terakhir ${fmtH(s.lastPrice)}/${sat}`
@@ -144,7 +144,8 @@ export function cekAnomali(S, stock, purchases) {
     const top = mn.resep.filter(r => r.qty > 0).map(r => ({ r, b: S.bahan.find(x => x.id === r.bahanId), avg: stock[r.bahanId]?.avg || 0 }))
       .map(x => ({ ...x, c: x.r.qty * x.avg })).sort((a, b) => b.c - a.c)[0];
     out.push({ lvl: 'err', menuId: mn.id, bahanId: top?.b?.id, judul: `${mn.nama}: HPP ${fmtRp(hpp)} > harga jual ${fmtRp(mn.harga)}`,
-      detail: top ? `terbesar dari ${top.b?.nama || '?'}: ${fmtNum(top.r.qty)} ${top.b?.satuan || ''} × ${fmtH(top.avg)} = ${fmtRp(top.c)}` : '' });
+      detail: top ? `terbesar dari ${top.b?.nama || '?'}: ${fmtNum(top.r.qty)} ${top.b?.satuan || ''} × ${fmtH(top.avg)} = ${fmtRp(top.c)}`
+        + (top.c > mn.harga && !out.some(a => !a.menuId && a.lvl === 'err' && a.bahanId === top.r.bahanId) ? ` — qty di resep tidak wajar (per porsi), ubah di Menu & Resep` : '') : '' });
   }
   return out;
 }
