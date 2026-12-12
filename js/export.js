@@ -215,9 +215,6 @@ export async function exportOpname(S, stock) {
     for (const c of ['F', 'G', 'J']) ws.getCell(`${c}${r}`).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF2A8' } };
   });
   ws.columns.forEach((c, i) => { c.width = [10, 28, 8, 13, 16, 13, 16, 13, 15, 26][i]; });
-  for (const c of ['D', 'F', 'H']) ws.getColumn(c).numFmt = '#,##0.##';
-  for (const c of ['E', 'G']) ws.getColumn(c).numFmt = '"Rp"#,##0.##';
-  ws.getColumn('I').numFmt = RP;
   ws.views = [{ state: 'frozen', ySplit: 4, xSplit: 2 }];
   const buf = await wb.xlsx.writeBuffer();
   return shareOrDownload(new Blob([buf], { type: XLSX_TYPE }), `Stok_opname_${dateKey()}.xlsx`);

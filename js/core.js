@@ -127,23 +127,23 @@ export function cekAnomali(S, stock, purchases) {
       : dasar > 0 && s.sisa < dasar * 0.01 ? `sisa stok tinggal ${fmtQ(s.sisa)} ${sat} tapi nilai persediaan masih ${fmtRp(s.nilai)} — dibagi angka kecil jadi membengkak`
       : m > 0 && Math.abs(s.avg - m) <= m * 0.01 ? 'harga beli per satuannya sendiri sudah tidak wajar — cek qty stok masuk (konversi satuan)'
       : `nilai persediaan ${fmtRp(s.nilai)} untuk sisa ${fmtQ(s.sisa)} ${sat}`;
-    if (!isFinite(s.avg) || s.avg < 0) out.push({ lvl: 'err', bahanId: b.id, judul: `${b.nama}: harga rata-rata tidak valid`, detail: sebab });
+    if (!isFinite(s.avg) || s.avg < 0) out.push({ lvl: 'err', key: 'avg:' + b.id, bahanId: b.id, judul: `${b.nama}: harga rata-rata tidak valid`, detail: sebab });
     else if (s.avg > batas || (m > 0 && (s.avg > 10 * m || s.avg < m / 10)))
-      out.push({ lvl: 'err', bahanId: b.id, judul: `${b.nama}: harga rata² ${fmtH(s.avg)}/${sat}${m > 0 && Math.abs(s.avg - m) > m * 0.01 ? ` (harga beli biasanya ${fmtH(m)}/${sat})` : ''}`, detail: sebab });
+      out.push({ lvl: 'err', key: 'avg:' + b.id, bahanId: b.id, judul: `${b.nama}: harga rata² ${fmtH(s.avg)}/${sat}${m > 0 && Math.abs(s.avg - m) > m * 0.01 ? ` (harga beli biasanya ${fmtH(m)}/${sat})` : ''}`, detail: sebab });
     for (const p of beli) {
       const h = p.total / p.qty;
       if (p.qty > 1e6 || h > batas || (hs.length >= 2 && (h > 10 * m || h < m / 10)))
-        out.push({ lvl: 'warn', bahanId: b.id, judul: `${b.nama}: stok masuk ${p.tanggal || ''} ${p.toko || ''} — ${fmtQ(p.qty)} ${sat} @ ${fmtH(h)}`,
+        out.push({ lvl: 'warn', key: 'beli:' + p.id, bahanId: b.id, judul: `${b.nama}: stok masuk ${p.tanggal || ''} ${p.toko || ''} — ${fmtQ(p.qty)} ${sat} @ ${fmtH(h)}`,
           detail: 'qty atau harga per satuan tidak wajar — kemungkinan konversi satuan salah' });
     }
-    if (s.sisa < -1e-9) out.push({ lvl: 'warn', bahanId: b.id, judul: `${b.nama}: stok minus ${fmtNum(s.sisa)} ${sat}`, detail: 'terpakai melebihi stok tercatat' });
+    if (s.sisa < -1e-9) out.push({ lvl: 'warn', key: 'minus:' + b.id, bahanId: b.id, judul: `${b.nama}: stok minus ${fmtNum(s.sisa)} ${sat}`, detail: 'terpakai melebihi stok tercatat' });
   }
   for (const mn of S.menu) {
     const hpp = hppPorsi(mn, stock);
     if (!(+mn.harga > 0) || hpp <= mn.harga) continue;
     const top = mn.resep.filter(r => r.qty > 0).map(r => ({ r, b: S.bahan.find(x => x.id === r.bahanId), avg: stock[r.bahanId]?.avg || 0 }))
       .map(x => ({ ...x, c: x.r.qty * x.avg })).sort((a, b) => b.c - a.c)[0];
-    out.push({ lvl: 'err', menuId: mn.id, bahanId: top?.b?.id, judul: `${mn.nama}: HPP ${fmtRp(hpp)} > harga jual ${fmtRp(mn.harga)}`,
+    out.push({ lvl: 'err', key: 'hpp:' + mn.id, menuId: mn.id, bahanId: top?.b?.id, judul: `${mn.nama}: HPP ${fmtRp(hpp)} > harga jual ${fmtRp(mn.harga)}`,
       detail: top ? `terbesar dari ${top.b?.nama || '?'}: ${fmtNum(top.r.qty)} ${top.b?.satuan || ''} × ${fmtH(top.avg)} = ${fmtRp(top.c)}`
         + (top.c > mn.harga && !out.some(a => !a.menuId && a.lvl === 'err' && a.bahanId === top.r.bahanId) ? ` — qty di resep tidak wajar (per porsi), ubah di Menu & Resep` : '') : '' });
   }

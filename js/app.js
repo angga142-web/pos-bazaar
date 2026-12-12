@@ -286,13 +286,19 @@ function anomaliCard() {
   const S = st.S, an = C.cekAnomali(S, stock, st.purchases), ai = (S.anomaliAI?.hasil || []).filter(h => bahanById(h.bahan_id) && stock[h.bahan_id]
     && (!(h.hi > 0) || stock[h.bahan_id].avg > h.hi * 3 || stock[h.bahan_id].avg < h.lo / 3)); // sudah diperbaiki → hilang
   const kapan = S.anomaliAI?.ts ? `${new Date(S.anomaliAI.ts).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })} ${C.timeStr(S.anomaliAI.ts)}` : 'belum pernah';
+  // approval: temuan yang sudah dicek & dinyatakan wajar disembunyikan, sampai ada bon/stok masuk baru untuk bahan terkait
+  const lb = (id) => Math.max(0, ...st.purchases.filter(p => !p.koreksi && p.bahanId === id).map(p => +p.ts || 0));
+  const sig = (a) => String(a.menuId ? Math.max(0, ...(S.menu.find(m => m.id === a.menuId)?.resep || []).map(r => lb(r.bahanId))) : lb(a.bahanId));
+  const semua = [...an.map(a => ({ ...a, sig: sig(a) })), ...ai.map(h => ({ lvl: 'warn', key: 'ai:' + h.bahan_id, bahanId: h.bahan_id, judul: `${bahanById(h.bahan_id).nama} (AI)`, detail: h.masalah, sig: sig({ bahanId: h.bahan_id }) }))];
+  const ok = S.anomaliOK || {}, aktif = semua.filter(a => ok[a.key]?.sig !== a.sig), sudah = semua.filter(a => ok[a.key]?.sig === a.sig);
+  const cb = (a, on) => `<label class="chk" style="margin:2px 0 0"><input type="checkbox" data-act="anomok" data-key="${esc(a.key)}" data-sig="${a.sig}" ${on ? 'checked' : ''}><span style="font-size:.8rem">${on ? `Approved${ok[a.key]?.admin ? ` oleh ${esc(ok[a.key].admin)}` : ''}` : 'Approve (sudah dicek, wajar)'}</span></label>`;
   const fix = (id) => id && bahanById(id) ? `<button class="btn-sm" data-act="koreksi" data-id="${id}" style="flex:none">✎ Perbaiki</button>` : '';
-  const row = (lvl, judul, detail, id, ab = '', menuId = '') => `<div class="kv"><span>${lvl === 'err' ? '🔴' : '🟡'} <b>${esc(judul)}</b>${detail ? `<br><span class="muted" style="font-size:.8rem">${esc(detail)}</span>` : ''}</span>
-    <span style="flex:none">${menuId ? `<button class="btn-sm" data-act="editresep" data-id="${menuId}">✎ Edit resep</button> ` : ''}${fix(id)}${ab ? ` <button class="btn-sm" data-act="aiabaikan" data-id="${ab}">Abaikan</button>` : ''}</span></div>`;
-  const n = an.length + ai.length;
+  const row = (a, on = false) => `<div class="kv"><span>${on ? '✅' : a.lvl === 'err' ? '🔴' : '🟡'} <b>${esc(a.judul)}</b>${a.detail ? `<br><span class="muted" style="font-size:.8rem">${esc(a.detail)}</span>` : ''}${cb(a, on)}</span>
+    <span style="flex:none">${a.menuId ? `<button class="btn-sm" data-act="editresep" data-id="${a.menuId}">✎ Edit resep</button> ` : ''}${fix(a.bahanId)}</span></div>`;
+  const n = aktif.length;
   return `<div class="card ${n ? 'anom' : ''}"><h3 style="margin-top:0">🔎 Cek anomali ${n ? `· ${n} temuan` : '· ✓ aman'}</h3>
-    ${an.map(a => row(a.lvl, a.judul, a.detail, a.bahanId, '', a.menuId)).join('')}
-    ${ai.map(h => row('warn', `${bahanById(h.bahan_id).nama} (AI)`, h.masalah, h.bahan_id, h.bahan_id)).join('')}
+    ${aktif.map(a => row(a)).join('')}
+    ${sudah.length ? `<details><summary class="muted" style="font-size:.85rem">✅ ${sudah.length} sudah di-approve (muncul lagi kalau ada bon baru untuk bahannya)</summary>${sudah.map(a => row(a, true)).join('')}</details>` : ''}
     <div class="row" style="align-items:center"><span class="muted" style="flex:1;font-size:.8rem">Cek harga AI (Ollama) otomatis 1× sehari · terakhir ${kapan}</span>
       ${S.ai.ollamaUrl ? `<button class="btn-sm" data-act="cekai" style="flex:none">Cek sekarang</button>` : ''}</div></div>`;
 }
@@ -1707,7 +1713,15 @@ document.addEventListener('click', async (e) => {
         st.aturSub = 'menu'; history.pushState({ atur: 'menu' }, ''); showView('atur');
         const k = st.S.menu.findIndex(m => m.id === id), d = document.querySelectorAll('#v-atur details.card')[k];
         if (d) { d.open = true; d.scrollIntoView({ block: 'start' }); } return; }
-      case 'aiabaikan': st.S.anomaliAI.hasil = st.S.anomaliAI.hasil.filter(h => h.bahan_id !== id); await saveS(); return renderStok();
+      case 'anomok': {
+        const S = st.S, k = b.dataset.key; S.anomaliOK = S.anomaliOK || {};
+        if (b.checked) {
+          const adm = (prompt('Nama admin yang approve:', S.adminTerakhir || '') || '').trim();
+          if (!adm) { b.checked = false; return toast('Approval butuh nama admin'); }
+          S.anomaliOK[k] = { sig: b.dataset.sig, admin: adm, ts: Date.now() }; S.adminTerakhir = adm;
+        } else delete S.anomaliOK[k];
+        await saveS(); return renderStok();
+      }
       case 'xlsx': b.disabled = true; toast('Membuat Excel…'); await exportExcel(st.S, st.txs, st.purchases); b.disabled = false; return;
       case 'csv': return exportCSV(st.txs);
       case 'json': return exportJSON(st.S, st.txs, st.purchases, st.bons);
