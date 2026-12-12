@@ -1318,10 +1318,14 @@ function renderAtur() {
       <div class="row" style="margin:6px 0"><img src="${esc(menuImg(m))}" alt="" style="width:96px;height:72px;object-fit:cover;border-radius:10px;flex:none">
         <label class="btn btn-sm lbtn">📷 Foto menu<input type="file" accept="image/*" data-foto="${i}" hidden></label>
         ${m.foto ? `<button class="btn-sm" data-act="delfoto" data-i="${i}">Hapus foto</button>` : ''}</div>
-      <h3>Resep per porsi</h3>
-      ${m.resep.map((r, j) => `<div class="resep-row"><select data-k="menu.${i}.resep.${j}.bahanId" data-t="text">${bahanOpts(r.bahanId)}<option value="__baru">➕ Bahan baru…</option></select>
-        <input data-k="menu.${i}.resep.${j}.qty" data-t="num" inputmode="decimal" value="${r.qty}">
-        <button class="btn-sm" data-act="delresep" data-i="${i}" data-j="${j}">✕</button></div>`).join('')}
+      <h3>Resep</h3>
+      <div class="grid2">${sel(`menu.${i}.resepMode`, m.resepMode || 'porsi', { porsi: 'Per porsi', batch: 'Per batch (sesuai buku resep)' }, 'Isi resep')}
+        ${m.resepMode === 'batch' ? inp(`menu.${i}.batchPorsi`, m.batchPorsi, 'number', '1 batch = … porsi') : ''}</div>
+      ${m.resep.map((r, j) => { const N = m.resepMode === 'batch' ? +m.batchPorsi || 1 : 0, sat = esc(S.bahan.find(b => b.id === r.bahanId)?.satuan || '');
+        return `<div class="resep-row"><select data-k="menu.${i}.resep.${j}.bahanId" data-t="text">${bahanOpts(r.bahanId)}<option value="__baru">➕ Bahan baru…</option></select>
+        <input data-k="menu.${i}.resep.${j}.${N ? 'qtyBatch' : 'qty'}" data-t="num" inputmode="decimal" value="${N ? Math.round(r.qty * N * 1e4) / 1e4 : r.qty}">
+        <button class="btn-sm" data-act="delresep" data-i="${i}" data-j="${j}">✕</button></div>
+        ${N ? `<div class="muted" id="rp-${i}-${j}" style="font-size:.78rem;margin:-4px 0 6px">= ${fmtNum(r.qty, 3)} ${sat} per porsi</div>` : ''}`; }).join('')}
       <div class="grid2"><button class="btn-sm" data-act="addresep" data-i="${i}">+ Bahan resep</button>
         <button class="btn-sm" data-act="resepai" data-i="${i}">📷 Resep dari foto / teks</button></div>
       ${S.menu.length > 1 ? `<button class="btn-sm" data-act="delmenu" data-i="${i}" style="margin-top:8px">Hapus menu</button>` : ''}
@@ -1449,6 +1453,17 @@ async function onSettingChange(el) {
   if (v === '__baru' && /^menu\.\d+\.resep\.\d+\.bahanId$/.test(el.dataset.k)) return bahanBaruResep(el.dataset.k);
   if (el.dataset.t === 'num') v = parseNum(v);
   if (el.dataset.t === 'bool') v = el.checked;
+  const rb = el.dataset.k.match(/^menu\.(\d+)\.(resep\.(\d+)\.qtyBatch|batchPorsi|resepMode)$/);
+  if (rb) { // resep per batch (buku resep) → disimpan per porsi = qty batch ÷ porsi per batch
+    const mn = st.S.menu[+rb[1]];
+    if (rb[2] === 'batchPorsi' && !(v > 0)) { el.value = mn.batchPorsi || ''; return toast('Isi jumlah porsi per batch (> 0)'); }
+    if (rb[2] === 'resepMode' && v === 'batch' && !(mn.batchPorsi > 0)) mn.batchPorsi = 10;
+    if (rb[3] != null) {
+      const r = mn.resep[+rb[3]]; r.qty = Math.round(v / (+mn.batchPorsi || 1) * 1e6) / 1e6;
+      const h = $(`#rp-${rb[1]}-${rb[3]}`); if (h) h.textContent = `= ${fmtNum(r.qty, 3)} ${bahanById(r.bahanId)?.satuan || ''} per porsi`;
+      await saveS(); stock = C.computeStock(st.S, st.txs, st.purchases); renderTop(); return toast('Tersimpan', 1000);
+    }
+  }
   if (el.dataset.k === 'jumlahHari') v = Math.max(1, Math.round(v));
   if (el.dataset.k === 'booth.sumberDana') v = String(v).trim();
   setPath(st.S, el.dataset.k, v);
@@ -1457,7 +1472,7 @@ async function onSettingChange(el) {
     if (!L.some(d => d.toLowerCase() === v.toLowerCase())) L.push(v);
   }
   await saveS(); stock = C.computeStock(st.S, st.txs, st.purchases); renderTop();
-  if (el.tagName === 'SELECT' || el.type === 'checkbox') {
+  if (el.tagName === 'SELECT' || el.type === 'checkbox' || rb) {
     // perbarui ringkasan <summary> tanpa menutup <details>
     const open = [...document.querySelectorAll('#v-atur details')].map(d => d.open);
     renderAtur(); document.querySelectorAll('#v-atur details').forEach((d, i) => { d.open = open[i]; });
@@ -1625,7 +1640,7 @@ document.addEventListener('click', async (e) => {
       case 'json': return exportJSON(st.S, st.txs, st.purchases, st.bons);
       case 'reset': return resetAll();
       case 'delqris': st.S.qris = ''; await saveS(); return renderAtur();
-      case 'addresep': return rerenderAturKeepOpen(() => { st.S.menu[i].resep.push({ bahanId: st.S.bahan[0].id, qty: 1 }); });
+      case 'addresep': return rerenderAturKeepOpen(() => { const mn = st.S.menu[i]; mn.resep.push({ bahanId: st.S.bahan[0].id, qty: mn.resepMode === 'batch' ? 1 / (+mn.batchPorsi || 1) : 1 }); });
       case 'delresep': return rerenderAturKeepOpen(() => { st.S.menu[i].resep.splice(+b.dataset.j, 1); });
       case 'addmenu': return rerenderAturKeepOpen((open) => {
         st.S.menu.push({ id: C.newId('M'), nama: 'Menu baru', harga: 0, target: 0, targetHari: 0, bumbu: 0, resep: [] });
