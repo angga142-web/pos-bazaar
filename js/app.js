@@ -1,6 +1,6 @@
 import * as C from './core.js';
 import * as DB from './db.js';
-import { exportExcel, exportCSV, exportJSON, exportBonCSV } from './export.js';
+import { exportExcel, exportCSV, exportJSON, exportBonCSV, exportOpname, parseOpname } from './export.js';
 import * as PR from './printer.js';
 import * as AI from './ai.js';
 
@@ -273,6 +273,8 @@ function renderStok() {
   $('#v-stok').innerHTML = `${simWarn()}${anomaliCard()}<h2>Porsi yang masih bisa dibuat</h2><div class="card">${porsi}</div>
     ${lows.length ? `<div class="warn err">⚠ Sisa &lt; 10%: ${lows.map(b => esc(b.nama)).join(', ')}</div>` : ''}
     <h2>Bahan <span class="muted">· nilai sisa ${fmtRp(nilai)}</span></h2>
+    <div class="grid2" style="margin-bottom:8px"><button class="btn-sm" data-act="opnamedl">⬇ Download stok opname (Excel)</button>
+      <label class="btn btn-sm lbtn">⬆ Upload hasil opname<input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" id="opnameFile" hidden></label></div>
     ${nCek ? `<div class="warn">🔧 ${nCek} bahan perlu dicek (satuan aneh / nama dari bon). Ketuk nama bahan untuk perbaiki.</div>` : '<p class="muted">Ketuk nama bahan untuk ganti nama, satuan, gabung, atau hapus.</p>'}
     <div class="tbl-wrap"><table><thead><tr><th>Bahan</th><th class="n">Sisa</th><th>Sat.</th><th class="n">Awal</th><th class="n">Masuk</th><th class="n">Terpakai</th><th class="n">Harga rata²</th><th class="n">Nilai sisa</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
     <h2>Stok masuk terakhir</h2><div class="card">${masuk || '<p class="muted">Belum ada.</p>'}</div>
@@ -444,12 +446,50 @@ function koreksiModal(id) {
     if (!r.ubahQty && !r.ubahHarga) return toast('Tidak ada perubahan');
     if (!alasan) return toast('Isi alasan');
     if (!adm) return toast('Isi nama admin');
-    const now = Date.now();
-    const p = { id: C.newId('K'), ts: now, tanggal: C.dateKey(now), toko: `KOREKSI · ${adm}`, namaDiBon: '', bahanId: id, qty: r.d, satuan: b.satuan,
-      hargaSatuan: r.h, total: r.total, bonId: '', koreksi: true, admin: adm, alasan, sebelum: s.sisa, sesudah: r.f, hargaSebelum: s.avg, hargaSesudah: r.h };
-    await DB.put('purchases', p); st.purchases.push(p);
+    await simpanKoreksi(id, r.f, r.h, adm, alasan);
     st.S.adminTerakhir = adm; await saveS(); closeModal(); refresh();
     toast(`${b.nama} diedit oleh ${adm}`, 3000);
+  };
+}
+/** catat koreksi: stok fisik f & harga h; selisih nilai = f×h − nilai sistem */
+async function simpanKoreksi(id, f, h, adm, alasan, now = Date.now()) {
+  const b = bahanById(id), s = stock[id];
+  const p = { id: C.newId('K'), ts: now, tanggal: C.dateKey(now), toko: `KOREKSI · ${adm}`, namaDiBon: '', bahanId: id, qty: f - s.sisa, satuan: b.satuan,
+    hargaSatuan: h, total: f * h - s.nilai, bonId: '', koreksi: true, admin: adm, alasan, sebelum: s.sisa, sesudah: f, hargaSebelum: s.avg, hargaSesudah: h };
+  await DB.put('purchases', p); st.purchases.push(p);
+}
+/** upload hasil stok opname (Excel) → pratinjau perubahan → simpan sebagai koreksi */
+async function uploadOpname(file) {
+  let data;
+  try { data = await parseOpname(file); } catch (e) { return toast('Gagal membaca file: ' + e.message, 5000); }
+  const sama = (n, asal) => n === null || Math.abs(n - asal) < 0.005;
+  const ubah = data.rows.map(r => ({ ...r, b: bahanById(r.id), s: stock[r.id] })).filter(r => r.b && r.s)
+    .map(r => ({ ...r, f: sama(r.fisik, r.s.sisa) ? r.s.sisa : r.fisik, h: sama(r.harga, r.s.avg) ? r.s.avg : r.harga }))
+    .filter(r => r.f !== r.s.sisa || r.h !== r.s.avg);
+  const asing = data.rows.filter(r => !bahanById(r.id)), neg = ubah.filter(r => r.f < 0 || r.h < 0);
+  const lakuSejak = data.ts ? st.txs.filter(t => t.status === 'ok' && t.ts > data.ts).length : 0;
+  if (!ubah.length) return toast(`Tidak ada perubahan di file (${data.rows.length} bahan dicek)`, 4000);
+  const tot = ubah.reduce((a, r) => a + r.f * r.h - r.s.nilai, 0);
+  const m = modal(`<h3>⬆ Hasil stok opname · ${ubah.length} bahan berubah</h3>
+    ${lakuSejak ? `<p class="warn">⚠ Ada ${lakuSejak} transaksi sejak file diunduh (${esc(C.timeStr(data.ts))}). Stok fisik di file akan jadi stok sekarang — pastikan hitungannya setelah transaksi itu.</p>` : ''}
+    ${asing.length ? `<p class="warn">${asing.length} baris dilewati (ID tidak dikenal): ${asing.map(r => esc(r.nama || r.id)).join(', ')}</p>` : ''}
+    ${neg.length ? `<p class="warn err">Angka minus: ${neg.map(r => esc(r.b.nama)).join(', ')} — perbaiki di Excel lalu upload lagi.</p>` : ''}
+    ${ubah.map(r => `<div class="kv"><span><b>${esc(r.b.nama)}</b><br><span class="muted" style="font-size:.8rem">
+      ${r.f !== r.s.sisa ? `stok ${fmtNum(r.s.sisa)} → <b>${fmtNum(r.f)}</b> ${esc(r.b.satuan)}` : ''}${r.f !== r.s.sisa && r.h !== r.s.avg ? ' · ' : ''}${r.h !== r.s.avg ? `harga ${fmtPrice(r.s.avg)} → <b>${fmtPrice(r.h)}</b>` : ''}
+      ${r.alasan ? ` · ${esc(r.alasan)}` : ''}</span></span><span class="num ${r.f * r.h - r.s.nilai < 0 ? 'red' : ''}">${fmtRp(r.f * r.h - r.s.nilai)}</span></div>`).join('')}
+    <div class="kv"><span>Total selisih nilai persediaan</span><b class="num">${fmtRp(tot)}</b></div>
+    <label class="f">Alasan untuk baris yang kosong<input id="opal" value="${esc(ALASAN_KOREKSI[0])}"></label>
+    <label class="f">Nama admin (wajib)<input id="opadm" value="${esc(st.S.adminTerakhir || '')}" placeholder="mis. Angga" autocomplete="off"></label>
+    <div class="row"><button data-x="batal">Batal</button><button class="btn-p" data-x="ok" ${neg.length ? 'disabled' : ''}>Jadikan final (${ubah.length})</button></div>`);
+  m.querySelector('.sheet').onclick = async (e) => {
+    const x = e.target.closest('[data-x]')?.dataset.x; if (!x) return;
+    if (x === 'batal') return closeModal();
+    const adm = $('#opadm', m).value.trim(), al = $('#opal', m).value.trim() || ALASAN_KOREKSI[0];
+    if (!adm) return toast('Isi nama admin');
+    const now = Date.now();
+    for (const [k, r] of ubah.entries()) await simpanKoreksi(r.id, r.f, r.h, adm, r.alasan || al, now + k);
+    st.S.adminTerakhir = adm; await saveS(); closeModal(); refresh();
+    toast(`Stok opname final: ${ubah.length} bahan dikoreksi oleh ${adm}`, 4000);
   };
 }
 function addStockModal(id) {
@@ -1662,6 +1702,7 @@ document.addEventListener('click', async (e) => {
       case 'addstock': return addStockModal(id);
       case 'koreksi': return koreksiModal(id);
       case 'cekai': return cekHarian(true);
+      case 'opnamedl': try { await exportOpname(st.S, stock); } catch (e) { toast('Gagal: ' + e.message, 4000); } return;
       case 'editresep': { // dari Cek anomali → Pengaturan › Menu & Resep, menu itu terbuka
         st.aturSub = 'menu'; history.pushState({ atur: 'menu' }, ''); showView('atur');
         const k = st.S.menu.findIndex(m => m.id === id), d = document.querySelectorAll('#v-atur details.card')[k];
@@ -1718,6 +1759,7 @@ document.addEventListener('change', async (e) => {
     if (v === '') delete st.S.rekon[st.filter]; else st.S.rekon[st.filter] = +v;
     await saveS(); return renderLaporan();
   }
+  if (el.id === 'opnameFile' && el.files[0]) { const f = el.files[0]; el.value = ''; return uploadOpname(f); }
   if (el.id === 'qrisFile' && el.files[0]) {
     try { st.S.qris = await fileToDataURL(el.files[0]); await saveS(); renderAtur(); toast('Gambar QRIS tersimpan'); }
     catch (err) { toast(err.message); }

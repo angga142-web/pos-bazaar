@@ -198,3 +198,48 @@ export function exportJSON(S, txs, purchases, bons = []) {
   const stamp = stampStr(Date.now()).replace(/[: ]/g, '').slice(0, 13);
   return shareOrDownload(blob, `Backup_POS_${stamp}.json`);
 }
+
+// ---------- Stok opname: download → hitung fisik / revisi di Excel → upload ----------
+const OP_HDR = ['ID', 'Bahan', 'Satuan', 'Stok sistem', 'Harga rata² sistem', 'Stok fisik', 'Harga per satuan', 'Selisih stok', 'Nilai selisih', 'Alasan'];
+export async function exportOpname(S, stock) {
+  await loadExcelJS();
+  const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Stok Opname'), now = Date.now();
+  ws.addRow([`Stok opname · ${S.profil?.nama || ''}`]).font = { bold: true, size: 14 };
+  ws.addRow(['Isi kolom KUNING (stok fisik hasil hitung, harga, alasan), lalu upload file ini di tab Stok → ⬆ Upload hasil opname. Jangan ubah kolom ID.']);
+  ws.addRow(['Diunduh', stampStr(now), now]);
+  ws.getRow(3).getCell(3).font = { color: { argb: 'FFFFFFFF' } };
+  const h = ws.addRow(OP_HDR); h.font = { bold: true }; h.eachCell(c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFEFEF' } }; });
+  S.bahan.forEach((b, k) => {
+    const s = stock[b.id] || { sisa: 0, avg: 0 }, r = 5 + k;
+    ws.addRow([b.id, b.nama, b.satuan, s.sisa, s.avg, s.sisa, s.avg, { formula: `F${r}-D${r}` }, { formula: `F${r}*G${r}-D${r}*E${r}` }, '']);
+    for (const c of ['F', 'G', 'J']) ws.getCell(`${c}${r}`).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF2A8' } };
+  });
+  ws.columns.forEach((c, i) => { c.width = [10, 28, 8, 13, 16, 13, 16, 13, 15, 26][i]; });
+  for (const c of ['D', 'F', 'H']) ws.getColumn(c).numFmt = '#,##0.##';
+  for (const c of ['E', 'G']) ws.getColumn(c).numFmt = '"Rp"#,##0.##';
+  ws.getColumn('I').numFmt = RP;
+  ws.views = [{ state: 'frozen', ySplit: 4, xSplit: 2 }];
+  const buf = await wb.xlsx.writeBuffer();
+  return shareOrDownload(new Blob([buf], { type: XLSX_TYPE }), `Stok_opname_${dateKey()}.xlsx`);
+}
+/** baca file opname → { ts, rows: [{ id, nama, fisik, harga, alasan }] } (angka: null kalau kosong) */
+export async function parseOpname(file) {
+  await loadExcelJS();
+  const wb = new ExcelJS.Workbook(); await wb.xlsx.load(await file.arrayBuffer());
+  const ws = wb.getWorksheet('Stok Opname') || wb.worksheets[0];
+  const val = (c) => { let v = c.value; if (v && typeof v === 'object') v = v.result ?? v.text ?? (v.richText ? v.richText.map(t => t.text).join('') : null); return v; };
+  const num = (v) => v === null || v === undefined || v === '' ? null : typeof v === 'number' ? v
+    : (n => Number.isFinite(n) ? n : null)(parseFloat(String(v).replace(/[^\d,.-]/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.')));
+  let hdr = 0; const col = {};
+  ws.eachRow((row, r) => { if (!hdr && OP_HDR.every((h, i) => String(val(row.getCell(i + 1)) ?? '').trim() === h)) hdr = r; });
+  if (!hdr) throw new Error('Format tidak dikenali — pakai file dari tombol Download stok opname');
+  OP_HDR.forEach((h, i) => { col[h] = i + 1; });
+  const rows = [];
+  ws.eachRow((row, r) => {
+    if (r <= hdr) return;
+    const id = String(val(row.getCell(col.ID)) ?? '').trim(); if (!id) return;
+    rows.push({ id, nama: String(val(row.getCell(col.Bahan)) ?? ''), fisik: num(val(row.getCell(col['Stok fisik']))),
+      harga: num(val(row.getCell(col['Harga per satuan']))), alasan: String(val(row.getCell(col.Alasan)) ?? '').trim() });
+  });
+  return { ts: +val(ws.getCell('C3')) || 0, rows };
+}
