@@ -1316,6 +1316,17 @@ async function testWorker() {
 }
 
 // ---------- PENGATURAN ----------
+/** baris resep: (qty per porsi kalau mode batch) + harga komponen per porsi = qty × harga rata-rata stok */
+function hppKomp(r, N) {
+  const b = bahanById(r.bahanId), avg = stock[r.bahanId]?.avg || 0, sat = esc(b?.satuan || '');
+  return `${N ? `= ${fmtNum(r.qty, 3)} ${sat} per porsi · ` : ''}HPP <b>${fmtRp(r.qty * avg)}</b>/porsi <span style="opacity:.75">(@ ${fmtPrice(avg)}/${sat}${N ? ` · ${fmtRp(r.qty * N * avg)}/batch` : ''})</span>`;
+}
+/** perbarui harga komponen + total HPP menu tanpa render ulang (input tetap fokus) */
+function hppRefresh(i) {
+  const m = st.S.menu[i], N = m.resepMode === 'batch' ? +m.batchPorsi || 1 : 0;
+  m.resep.forEach((r, j) => { const h = $(`#rp-${i}-${j}`); if (h) h.innerHTML = hppKomp(r, N); });
+  const t = $(`#hpp-${i}`); if (t) t.textContent = fmtRp(C.hppPorsi(m, stock));
+}
 function inp(path, val, type = 'text', label = '', extra = '') {
   return `<label class="f">${label}<input data-k="${path}" data-t="${type === 'number' ? 'num' : 'text'}" ${type === 'number' ? 'inputmode="decimal"' : ''}
     type="${type === 'number' ? 'text' : type}" value="${esc(val)}" ${extra}></label>`;
@@ -1343,7 +1354,8 @@ function renderAtur() {
         return `<div class="resep-row"><select data-k="menu.${i}.resep.${j}.bahanId" data-t="text">${bahanOpts(r.bahanId)}<option value="__baru">➕ Bahan baru…</option></select>
         <input data-k="menu.${i}.resep.${j}.${N ? 'qtyBatch' : 'qty'}" data-t="num" inputmode="decimal" value="${N ? Math.round(r.qty * N * 1e4) / 1e4 : r.qty}">
         <button class="btn-sm" data-act="delresep" data-i="${i}" data-j="${j}">✕</button></div>
-        ${N ? `<div class="muted" id="rp-${i}-${j}" style="font-size:.78rem;margin:-4px 0 6px">= ${fmtNum(r.qty, 3)} ${sat} per porsi</div>` : ''}`; }).join('')}
+        <div class="muted" id="rp-${i}-${j}" style="font-size:.78rem;margin:-4px 0 6px">${hppKomp(r, N)}</div>`; }).join('')}
+      <div class="kv"><span>HPP per porsi${m.bumbu ? ` (termasuk bumbu flat ${fmtRp(m.bumbu)})` : ''}</span><b class="num" id="hpp-${i}">${fmtRp(C.hppPorsi(m, stock))}</b></div>
       <div class="grid2"><button class="btn-sm" data-act="addresep" data-i="${i}">+ Bahan resep</button>
         <button class="btn-sm" data-act="resepai" data-i="${i}">📷 Resep dari foto / teks</button></div>
       ${m.resepFotoN ? `<button class="btn-sm" data-act="lihatresep" data-i="${i}" style="width:100%;margin-top:6px">🖼 Lihat foto resep (${m.resepFotoN})</button>` : ''}
@@ -1479,8 +1491,7 @@ async function onSettingChange(el) {
     if (rb[2] === 'resepMode' && v === 'batch' && !(mn.batchPorsi > 0)) mn.batchPorsi = 10;
     if (rb[3] != null) {
       const r = mn.resep[+rb[3]]; r.qty = Math.round(v / (+mn.batchPorsi || 1) * 1e6) / 1e6;
-      const h = $(`#rp-${rb[1]}-${rb[3]}`); if (h) h.textContent = `= ${fmtNum(r.qty, 3)} ${bahanById(r.bahanId)?.satuan || ''} per porsi`;
-      await saveS(); stock = C.computeStock(st.S, st.txs, st.purchases); renderTop(); return toast('Tersimpan', 1000);
+      await saveS(); stock = C.computeStock(st.S, st.txs, st.purchases); renderTop(); hppRefresh(+rb[1]); return toast('Tersimpan', 1000);
     }
   }
   if (el.dataset.k === 'jumlahHari') v = Math.max(1, Math.round(v));
@@ -1491,6 +1502,7 @@ async function onSettingChange(el) {
     if (!L.some(d => d.toLowerCase() === v.toLowerCase())) L.push(v);
   }
   await saveS(); stock = C.computeStock(st.S, st.txs, st.purchases); renderTop();
+  const mq = el.dataset.k.match(/^menu\.(\d+)\.(resep\.\d+\.qty|bumbu)$/); if (mq) hppRefresh(+mq[1]);
   if (el.tagName === 'SELECT' || el.type === 'checkbox' || rb) {
     // perbarui ringkasan <summary> tanpa menutup <details>
     const open = [...document.querySelectorAll('#v-atur details')].map(d => d.open);
