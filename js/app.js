@@ -923,6 +923,21 @@ function bonFotoViewer(id) {
     toast('Foto bon diunduh');
   };
 }
+/** foto resep yang dulu di-upload lewat "Resep dari foto" */
+async function resepFotoViewer(i) {
+  const mn = st.S.menu[i], list = await DB.getKV('resepFoto:' + mn.id) || [];
+  if (!list.length) return toast('Foto resep tidak ditemukan');
+  const m = modal(`<div class="row" style="align-items:center"><h3 style="flex:1;margin:0">Resep ${esc(mn.nama)}</h3><button data-x="tutup" style="flex:none">✕ Tutup</button></div>
+    <div class="fviewer">${list.map((src, k) => `<img src="${src}" alt="Foto resep ${k + 1}">
+      <button data-x="dl" data-k="${k}" style="width:100%">⬇ Download${list.length > 1 ? ` foto ${k + 1}` : ''}</button>`).join('')}</div>`, true);
+  m.querySelector('.sheet').onclick = async (e) => {
+    const x = e.target.closest('[data-x]'); if (!x) return;
+    if (x.dataset.x === 'tutup') return closeModal();
+    const a = document.createElement('a'); a.href = list[+x.dataset.k];
+    a.download = `Resep_${mn.nama.replace(/[^\w-]+/g, '_')}${list.length > 1 ? `_${+x.dataset.k + 1}` : ''}.jpg`;
+    document.body.append(a); a.click(); a.remove(); toast('Foto resep diunduh');
+  };
+}
 /** isi / ubah sumber dana bon yang sudah tersimpan (ikut ke stok masuk dari bon itu) */
 function bonSumberModal(id) {
   const b = st.bons.find(x => x.id === id), list = st.S.sumberDana || [];
@@ -1277,6 +1292,9 @@ async function saveRecipe() {
     added.add(b.id);
   }
   menu.resep = resep;
+  if (rs.photos.length) { // foto resep disimpan terpisah dari settings (besar) supaya bisa dilihat lagi
+    await DB.setKV('resepFoto:' + menu.id, rs.photos.map(p => p.dataURL)); menu.resepFotoN = rs.photos.length;
+  }
   await saveS(); closeModal(); rs.photos = []; rs.rv = null; rs.text = '';
   refresh();
   toast(`Resep ${menu.nama} disimpan (${resep.length} bahan)${baru.length ? ` · isi stok awal & harga untuk: ${baru.join(', ')}` : ''}`, baru.length ? 7000 : 3000);
@@ -1328,6 +1346,7 @@ function renderAtur() {
         ${N ? `<div class="muted" id="rp-${i}-${j}" style="font-size:.78rem;margin:-4px 0 6px">= ${fmtNum(r.qty, 3)} ${sat} per porsi</div>` : ''}`; }).join('')}
       <div class="grid2"><button class="btn-sm" data-act="addresep" data-i="${i}">+ Bahan resep</button>
         <button class="btn-sm" data-act="resepai" data-i="${i}">📷 Resep dari foto / teks</button></div>
+      ${m.resepFotoN ? `<button class="btn-sm" data-act="lihatresep" data-i="${i}" style="width:100%;margin-top:6px">🖼 Lihat foto resep (${m.resepFotoN})</button>` : ''}
       ${S.menu.length > 1 ? `<button class="btn-sm" data-act="delmenu" data-i="${i}" style="margin-top:8px">Hapus menu</button>` : ''}
     </details>`).join('');
   const bahan = S.bahan.map((b, i) => `<details class="card"><summary>${esc(b.nama)} · ${fmtNum(b.stokAwal)} ${esc(b.satuan)} · ${fmtRp(b.harga)}</summary>
@@ -1597,6 +1616,7 @@ document.addEventListener('click', async (e) => {
       case 'bgstop': if (await confirmBox('Batalkan baca bon yang sedang berjalan? (bon yang sudah selesai tetap bisa direview)', 'Batalkan')) bg.ctrl?.abort(); return;
       case 'bonmanual': bon.photos = []; return openReview({ tanggal: '', toko: '', total_bon: 0, items: [] }, 'manual');
       case 'resepai': return recipeInput(i);
+      case 'lihatresep': return resepFotoViewer(i);
       case 'aturopen': if (id === 'belanja') { history.pushState({ belanja: 1 }, ''); return showView('belanja', 'atur'); }
         st.aturSub = id; history.pushState({ atur: id }, ''); renderAtur(); return window.scrollTo(0, 0);
       case 'aturback': return history.state?.atur ? history.back() : (st.aturSub = null, renderAtur());
